@@ -1,0 +1,112 @@
+#import "FinderiumTweak.h"
+#import <objc/runtime.h>
+
+/// Compact control row under the tabs: back, forward, folder name, view modes
+/// and search. Every button uses Finder's own menu command, so behaviour stays
+/// native (undo, history, selection).
+
+static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, SEL action) {
+    NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tooltip];
+    NSImageSymbolConfiguration *config =
+        [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
+    NSImage *small = [image imageWithSymbolConfiguration:config];
+    NSButton *button = [NSButton buttonWithImage:small ?: image target:target action:action];
+    button.bordered = NO;
+    button.imageScaling = NSImageScaleProportionallyDown;
+    button.contentTintColor = NSColor.secondaryLabelColor;
+    button.toolTip = tooltip;
+    [button.widthAnchor constraintEqualToConstant:26].active = YES;
+    [button.heightAnchor constraintEqualToConstant:26].active = YES;
+    return button;
+}
+
+@interface FinderiumChromeBar ()
+@property (nonatomic, weak) NSWindow *hostWindow;
+@property (nonatomic, strong) NSTextField *titleLabel;
+@property (nonatomic, strong) NSStackView *leftGroup;
+@property (nonatomic, strong) NSStackView *rightGroup;
+@end
+
+@implementation FinderiumChromeBar
+
+- (instancetype)initWithHostWindow:(NSWindow *)window {
+    self = [super initWithFrame:NSMakeRect(0, 0, 400, 40)];
+    if (self) {
+        _hostWindow = window;
+
+        NSVisualEffectView *background = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+        background.material = NSVisualEffectMaterialHeaderView;
+        background.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+        background.state = NSVisualEffectStateActive;
+        background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [self addSubview:background];
+
+        NSButton *back = FIChromeButton(@"chevron.left", @"Назад", self, @selector(goBack:));
+        NSButton *forward = FIChromeButton(@"chevron.right", @"Вперёд", self, @selector(goForward:));
+        _leftGroup = [NSStackView stackViewWithViews:@[back, forward]];
+        _leftGroup.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        _leftGroup.spacing = 2;
+        _leftGroup.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_leftGroup];
+
+        _titleLabel = [NSTextField labelWithString:@""];
+        _titleLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        _titleLabel.maximumNumberOfLines = 1;
+        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        [_titleLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
+                                             forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [self addSubview:_titleLabel];
+
+        NSButton *icons = FIChromeButton(@"square.grid.2x2", @"Значки", self, @selector(viewIcons:));
+        NSButton *list = FIChromeButton(@"list.bullet", @"Список", self, @selector(viewList:));
+        NSButton *columns = FIChromeButton(@"rectangle.split.3x1", @"Колонки", self, @selector(viewColumns:));
+        NSButton *gallery = FIChromeButton(@"rectangle.inset.filled", @"Галерея", self, @selector(viewGallery:));
+        NSButton *search = FIChromeButton(@"magnifyingglass", @"Поиск", self, @selector(search:));
+        _rightGroup = [NSStackView stackViewWithViews:@[icons, list, columns, gallery, search]];
+        _rightGroup.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        _rightGroup.spacing = 2;
+        _rightGroup.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_rightGroup];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [_leftGroup.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10],
+            [_leftGroup.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_rightGroup.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
+            [_rightGroup.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:_leftGroup.trailingAnchor constant:8],
+            [_titleLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_rightGroup.leadingAnchor
+                                                                constant:-8]
+        ]];
+    }
+    return self;
+}
+
+- (void)refresh {
+    NSWindow *host = self.hostWindow;
+    if (!host) return;
+    NSString *title = host.title.length ? host.title : @"Finder";
+    if (![self.titleLabel.stringValue isEqualToString:title]) self.titleLabel.stringValue = title;
+}
+
+- (void)goBack:(id)sender {
+    if (!FIPerformMenuItemKey(@",") && !FIPerformMenuItemKey(@"[")) {
+        FIPerformMenuItemKey(@"\u2190");
+    }
+}
+
+- (void)goForward:(id)sender {
+    if (!FIPerformMenuItemKey(@".") && !FIPerformMenuItemKey(@"]")) {
+        FIPerformMenuItemKey(@"\u2192");
+    }
+}
+
+- (void)viewIcons:(id)sender { FIPerformMenuItemKey(@"1"); }
+- (void)viewList:(id)sender { FIPerformMenuItemKey(@"2"); }
+- (void)viewColumns:(id)sender { FIPerformMenuItemKey(@"3"); }
+- (void)viewGallery:(id)sender { FIPerformMenuItemKey(@"4"); }
+
+- (void)search:(id)sender { FIPerformMenuItemKey(@"f"); }
+
+@end

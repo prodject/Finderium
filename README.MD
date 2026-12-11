@@ -2,7 +2,7 @@
 
 Расширение штатного Finder для **macOS 27.2.1 и новее**. Finder по-прежнему показывает папки, выполняет файловые операции и остаётся приложением по умолчанию. Finderium добавляет вкладки в духе Google Chrome, двухпанельный режим внутри окна Finder и удобные сочетания клавиш. Settings и собственные элементы интерфейса Finderium используют системный Liquid Glass.
 
-Этот README описывает план. Приложение и совместимость пока не реализованы и не проверены. Первая целевая машина для проверки: MacBook Air M5.
+Этот README описывает план. Доступен прототип меню Finderium. Полная совместимость и интеграция Dual Mode остаются предметом проверки. Первая целевая машина для проверки: MacBook Air M5.
 
 ## 1. Как расширяем Finder
 
@@ -16,17 +16,24 @@
 - Разделитель можно двигать; полезная ширина обеих областей сохраняется. Формат боковых меню и панелей инструментов сверяем с референсом, не копируя устаревшее оформление.
 - Текстовые поля и диалоги не перехватываются. При невозможности надёжно определить состояние окна Finderium не меняет вкладки или файлы.
 
-### Ограничение реализации
+### Способ интеграции
 
-[TotalFinder](https://totalfinder.binaryage.com/about) описывает себя как надстройку, загружаемую в процесс Finder. Его [Dual Mode](https://totalfinder.binaryage.com/dual-mode) объединяет две соседние вкладки и сохраняет собственную панель инструментов у каждой области. Это референс поведения, а не требование повторить его установку или модифицировать Finder.app на диске. `example/` используем только как справочник; патчер не запускаем, старый код и ресурсы не переносим.
+[TotalFinder](https://totalfinder.binaryage.com/about) загружается в процесс Finder через Scripting Addition. Его [Dual Mode](https://totalfinder.binaryage.com/dual-mode) объединяет две соседние вкладки и сохраняет собственную панель инструментов у каждой области. Finderium повторяет этот способ установки:
 
-У публичного Finder Sync нет API для добавления такой строки вкладок или двух областей внутрь Finder. Accessibility позволяет управлять доступными элементами, но не даёт создавать новые области Finder внутри окна. Поэтому первым этапом идёт **проверка осуществимости полноценной интеграции на macOS 27.2.1 с включённой штатной защитой**. Внешнюю стеклянную панель или два синхронизированных окна можно рассматривать отдельно, только если пользователь решит изменить требования; они не считаются реализацией Dual Mode. Если поддерживаемого способа нет, фиксируем блокер, а не выдаём приближение за готовый MVP.
+- `Finderium.osax` лежит в `/Library/ScriptingAdditions` и загружается Finder при первом Apple-событии.
+- Инжектор загружает `Finderium.bundle` из `/Library/Application Support/Finderium/` в процесс Finder.
+- Код собирается как **arm64e**, подписывается adhoc с Hardened Runtime, как инжектор TotalFinder.
+- Нужны выключенный SIP и boot-arg `-arm64e_preview_abi`. Это условие проверяется при установке.
+
+Finder.app на диске не меняется. После `scripts/uninstall.sh` и перезапуска Finder поведение полностью штатное.
+
+Публичный Finder Sync не умеет добавлять строку вкладок и вторую область в окно. Поэтому строка вкладок работает через публичный `NSWindowTabGroup` (Finder сам держит вкладки в нём), а Dual Mode переносит второе настоящее представление папки Finder в `NSSplitView` внутри того же окна. Второй файловый менеджер не создаётся.
 
 ### Что подтверждает локальный пример
 
 В [английской локализации TotalFinder](<example/TotalFinder settings fix/TotalFinder.bundle/Contents/Resources/en.lproj/TotalFinder.strings>) есть отдельные команды `New Tab`, `Toggle Dual Mode` и `Switch Active Panel`. Текст настройки связывает отключение модуля вкладок с отключением Dual Mode. Рядом лежит [ресурс настроек вкладок](<example/TotalFinder settings fix/TotalFinder.bundle/Contents/Resources/TabsPreferences.nib>). Эти файлы подтверждают названия и связь функций исторического продукта. BinaryAge описывает ⌘U как объединение соседних вкладок с сохранением обеих панелей инструментов, а ⌥Tab как выбор активной области. У каждой стороны сохраняется поведение отдельного окна Finder. [Описание Dual Mode](https://totalfinder.binaryage.com/dual-mode)
 
-Для Finderium остаётся открытым вопрос, какой документированный API позволяет разместить оба представления папок и общую строку вкладок внутри одного окна Finder. Finder Sync предоставляет значки, контекстные меню и кнопку панели инструментов. Чтение вкладок через Accessibility и успешный вызов файловой команды проверяют только управление существующим интерфейсом. [Возможности Finder Sync](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html)
+Анализ Finder 27.2.1 (сборка 26B131, REA + дизассемблер) подтверждает внутреннюю структуру: `TBrowserWindow` → `TBrowserWindowController` → `TBrowserContentViewController` → `TBrowserContainerController` (одна область) → `TBrowserSplitViewController`. Вкладки обслуживает `NSWindowTabGroup`: `TBrowserWindowController` держит `_tabbedWindowsObserver` и `tabbedWindowsDidChange`. Это даёт строке вкладок публичную опору, а Dual Mode — существующие представления Finder без создания своих браузеров. [Возможности Finder Sync](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html)
 
 ## 2. Вкладки и сочетания клавиш
 
@@ -63,12 +70,13 @@ Liquid Glass остаётся основой оформления Finderium. П�
 
 ## 3. Архитектура
 
-- **FinderiumApp:** SwiftUI для настроек; AppKit для жизненного цикла панели и интеграции с окнами. Меню в строке меню: приостановить, настройки, выйти. Запуск при входе опционален.
-- **FinderBridge:** обнаружение активного Finder и окон по Accessibility, чтение состояния и вызов доступных штатных действий. На перезапуск Finder, отзыв разрешений и изменение структуры окна отвечает отключением затронутой возможности, без циклических попыток.
-- **TabController:** синхронизация состояния по каждому окну, Chrome-команды, история закрытых вкладок. Finder остаётся источником истины; события обновляют состояние, опрос ограничивается случаями, где уведомлений недостаточно.
-- **ShortcutRouter / MoveIntent:** фильтр активного приложения и фокуса, проверка конфликтов, временное состояние перемещения. AX и системный обработчик ввода проверяются отдельно; точный набор разрешений проверяем на 27.2.1.
-- **DualModeController / GlassTabBar:** состояние пар и активной области, управление разделителем, строка вкладок Liquid Glass. Интерфейс не становится отдельным файловым менеджером; границу интеграции определяет первый этап.
-- **Хранение:** локальные настройки; история вкладок по умолчанию только в памяти. Без телеметрии и сетевой зависимости. Путь пользователя и имена файлов не записываются в журнал по умолчанию.
+- **FinderiumApp** (`Sources/FinderiumApp`): AppKit, меню в строке меню, окно настроек на Liquid Glass. Статус установки, установка и удаление через скрипты с правами администратора.
+- **FinderiumCore** (`Sources/FinderiumCore`): таблица сочетаний, форматы путей, общие ключи настроек. Покрыта тестами.
+- **FinderiumInjector** (`Tweak/FinderiumInjector.m`): osax, грузит бандл в Finder.
+- **FinderiumTweak** (`Tweak/FinderiumTweak.m`): перехват окон Finder, локальный монитор клавиатуры, ⌘X/⌘C/⌘V, история закрытых папок.
+- **FinderiumTabStrip** (`Tweak/FinderiumTabStrip.m`): строка вкладок Chrome на `NSWindowTabGroup` в заголовке окна, фон `NSGlassEffectView`.
+- **FinderiumDualMode** (`Tweak/FinderiumDualMode.m`): пара окон, `NSSplitView` с двумя представлениями Finder, ⌥Tab, повторный ⌘U.
+- **Хранение:** настройки в домене `com.finderium.shared`, состояние перемещения только в памяти процесса Finder, история закрытых вкладок только в памяти. Без телеметрии и сети.
 
 ## 4. Порядок реализации
 
@@ -108,3 +116,23 @@ Liquid Glass остаётся основой оформления Finderium. П�
 - [Штатные сочетания Finder, включая перемещение из буфера](https://support.apple.com/en-us/102650)
 - [macOS 27.2.1](https://developer.apple.com/news/releases/?id=11092026d)
 - [Примечания к Xcode 27.2](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_2-release-notes)
+
+
+## Запуск
+
+```bash
+./scripts/build-tweak.sh          # Finderium.bundle и Finderium.osax, arm64e
+sudo ./scripts/install.sh         # копирует в /Library и перезапускает Finder
+swift run Finderium               # меню Finderium и настройки
+```
+
+В меню выберите «Активировать в Finder»: приложение посылает Apple-событие, Finder загружает osax и твик. Признак загрузки — файл `/tmp/finderium.status` с pid процесса Finder.
+
+Проверки:
+
+- `swift build` собирает приложение и ядро.
+- `swift run FinderiumCoreTests` проверяет логику сочетаний, вкладок и путей (9 сценариев).
+- `swift run Finderium --check` выводит статус и завершает процесс.
+- `log stream --predicate 'process == "Finder"' --level debug` показывает журнал твика.
+
+Удаление: `sudo ./scripts/uninstall.sh`.
