@@ -30,6 +30,10 @@ final class SettingsViewController: NSViewController {
     private let installButton = NSButton()
     private let uninstallButton = NSButton()
     private var designs: [String: NSPopUpButton] = [:]
+    private var shapePopup: NSPopUpButton?
+    private var transparencyRow: NSStackView?
+    private var transparencySlider: NSSlider?
+    private var transparencyLabel: NSTextField?
     private var switches: [String: NSSwitch] = [:]
     private var observers: [NSObjectProtocol] = []
     private var installing = false
@@ -117,14 +121,19 @@ final class SettingsViewController: NSViewController {
         addSectionTitle("Вкладки", to: tabs)
         addDesign("Дизайн Finder", key: FinderiumDefaults.finderDesign, to: tabs)
         addSeparator(to: tabs)
-        addDesign("Дизайн вкладок", key: FinderiumDefaults.tabDesign, to: tabs)
-        tabs.addArrangedSubview(label("Дизайн Finder задаёт обе темы. Затем можно отдельно изменить вкладки.", size: 11, secondary: true))
+        addShape(to: tabs)
         addSeparator(to: tabs)
-        addToggle("Liquid Glass", detail: "Единое стекло под содержимым Finder. Для тем кроме Chromium.", key: FinderiumDefaults.liquidGlass, to: tabs)
+        addDesign("Цвет вкладок", key: FinderiumDefaults.tabDesign, to: tabs)
+        tabs.addArrangedSubview(label("Дизайн Finder задаёт палитру окна и вкладок. Форму и цвет вкладок можно выбирать отдельно.", size: 11, secondary: true))
         addSeparator(to: tabs)
-        addToggle("Прозрачное стекло", detail: "Выключите для более плотного стекла и лучшей читаемости.", key: FinderiumDefaults.clearGlass, to: tabs)
+        addToggle("Liquid Glass", detail: "Размытие под областью файлов. Прозрачность настраивается отдельно.", key: FinderiumDefaults.liquidGlass, to: tabs)
         addSeparator(to: tabs)
-        addToggle("Свечение контура", detail: "Для тем Aurora и Glacier.", key: FinderiumDefaults.glassGlow, to: tabs)
+        addToggle("Прозрачный фон", detail: "Включает прозрачность области файлов независимо от Liquid Glass.", key: FinderiumDefaults.clearGlass, to: tabs)
+        addTransparency(to: tabs)
+        addSeparator(to: tabs)
+        addToggle("Окрашивать область файлов", detail: "Мягкий цветной градиент выбранной темы. Работает и без прозрачности.", key: FinderiumDefaults.contentTint, to: tabs)
+        addSeparator(to: tabs)
+        addToggle("Цветовая маркировка вкладок", detail: "Тонкая цветная полоска над каждой вкладкой.", key: FinderiumDefaults.tabColors, to: tabs)
         addSeparator(to: tabs)
         addToggle("Включить вкладки Finderium", key: FinderiumDefaults.tabs, to: tabs)
         addSeparator(to: tabs)
@@ -242,6 +251,44 @@ final class SettingsViewController: NSViewController {
         row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: detail == nil ? 40 : 64).isActive = true
     }
+    private func addShape(to stack: NSStackView) {
+        let popup = NSPopUpButton()
+        popup.addItems(withTitles: FinderiumTabShape.allCases.map(\.title))
+        popup.setAccessibilityLabel("Дизайн вкладок")
+        popup.target = self
+        popup.action = #selector(shapeChanged(_:))
+        let row = NSStackView(views: [label("Дизайн вкладок", size: 13, weight: .medium), NSView(), popup])
+        row.spacing = 12
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        shapePopup = popup
+    }
+    @objc private func shapeChanged(_ sender: NSPopUpButton) {
+        guard FinderiumTabShape.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+        FinderiumDefaults.setShape(FinderiumTabShape.allCases[sender.indexOfSelectedItem])
+        refresh()
+    }
+    private func addTransparency(to stack: NSStackView) {
+        let slider = NSSlider(value: Double(FinderiumDefaults.transparency), minValue: 0, maxValue: 100,
+            target: self, action: #selector(transparencyChanged(_:)))
+        slider.isContinuous = false
+        slider.setAccessibilityLabel("Прозрачность в процентах")
+        let value = label("", size: 12, secondary: true)
+        value.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let row = NSStackView(views: [label("Прозрачность", size: 12), slider, value])
+        row.spacing = 12
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        transparencyRow = row
+        transparencySlider = slider
+        transparencyLabel = value
+    }
+    @objc private func transparencyChanged(_ sender: NSSlider) {
+        FinderiumDefaults.setTransparency(Int(sender.doubleValue.rounded()))
+        refresh()
+    }
     private func addDesign(_ title: String, key: String, to stack: NSStackView) {
         let popup = NSPopUpButton()
         popup.addItems(withTitles: FinderiumDesign.allCases.map(\.title))
@@ -262,6 +309,10 @@ final class SettingsViewController: NSViewController {
         refresh()
     }
     private func refresh() {
+        shapePopup?.selectItem(at: FinderiumTabShape.allCases.firstIndex(of: FinderiumDefaults.shape) ?? 0)
+        transparencyRow?.isHidden = !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
+        transparencySlider?.integerValue = FinderiumDefaults.transparency
+        transparencyLabel?.stringValue = "\(FinderiumDefaults.transparency)%"
         for (key, popup) in designs {
             popup.selectItem(at: FinderiumDesign.allCases.firstIndex(of: FinderiumDefaults.design(for: key)) ?? 0)
         }

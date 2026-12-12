@@ -1,11 +1,12 @@
 #import "FinderiumTweak.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <QuartzCore/QuartzCore.h>
 
 /// One continuous system titlebar material, with Chrome-shaped tabs above the
 /// native Finder toolbar. Individual tabs are not separate glass buttons.
 static const CGFloat FITabPreferredWidth = 210.0;
 static const CGFloat FITabMinimumWidth = 112.0;
-static const CGFloat FITabOverlap = 12.0;
+static const CGFloat FITabOverlap = 16.0;
 
 static NSImage *FISymbol(NSString *name, CGFloat size) {
     NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
@@ -17,19 +18,26 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @end
 @implementation FinderiumTabBackdrop
 - (void)drawRect:(NSRect)dirtyRect {
-    // A continuous rail below the tabs, with transparent space around their
-    // curved shoulders. A full-height material here forms a second rounded
-    // silhouette that protrudes beside the first tab.
-    NSRect rail = self.bounds;
-    rail.size.height = MIN(2, NSHeight(rail));
-    NSGradient *shade = [[NSGradient alloc] initWithStartingColor:
-        [NSColor.separatorColor colorWithAlphaComponent:0.22]
-        endingColor:NSColor.clearColor];
-    [shade drawInRect:rail angle:90];
+    [FIWindowPalette(self.window, FIDesign(@"tabDesign"), @"Tab strip") setFill];
+    NSRectFill(self.bounds);
 }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 @end
+
+@class FinderiumTabView;
+@interface FinderiumTabStrip ()
+@property (nonatomic, strong) NSMutableArray<FinderiumTabView *> *tabs;
+@property (nonatomic, strong) NSScrollView *scrollView;
+@property (nonatomic, strong) NSView *tabContainer;
+@property (nonatomic, strong) FinderiumTabBackdrop *backdrop;
+@property (nonatomic, strong) NSButton *plusButton;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, weak) NSWindow *previousSelection;
+@property (nonatomic, readwrite) BOOL reordering;
+@property (nonatomic) BOOL animateReorder;
+@end
+
 
 @interface FinderiumTabView : NSView
 @property (nonatomic, strong) NSTextField *label;
@@ -37,7 +45,13 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @property (nonatomic, strong) NSTextField *secondLabel;
 @property (nonatomic, strong) NSImageView *secondIcon;
 @property (nonatomic) BOOL paired;
-@property (nonatomic) BOOL leadingTab;
+@property (nonatomic, strong) CAGradientLayer *fillLayer;
+@property (nonatomic, strong) CAShapeLayer *fillMask;
+@property (nonatomic, strong) CAShapeLayer *edgeLayer;
+@property (nonatomic, strong) CAShapeLayer *markerLayer;
+@property (nonatomic, strong) NSView *pairDivider;
+- (void)updateAppearanceAnimated:(BOOL)animated;
+- (NSBezierPath *)tabOutline;
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, weak) NSWindow *targetWindow;
 @property (nonatomic, copy) NSURL *iconURL;
@@ -53,6 +67,25 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     if (!self) return nil;
     _targetWindow = window;
     _selected = selected;
+    self.wantsLayer = YES;
+    _fillLayer = [CAGradientLayer layer];
+    _fillLayer.startPoint = CGPointMake(.5,1);
+    _fillLayer.endPoint = CGPointMake(.5,0);
+    _fillMask = [CAShapeLayer layer];
+    _fillLayer.mask = _fillMask;
+    [self.layer addSublayer:_fillLayer];
+    _edgeLayer = [CAShapeLayer layer];
+    _edgeLayer.fillColor = nil;
+    _edgeLayer.lineWidth = .5;
+    [self.layer addSublayer:_edgeLayer];
+    _markerLayer = [CAShapeLayer layer];
+    _markerLayer.lineWidth = 2;
+    _markerLayer.lineCap = kCALineCapRound;
+    _markerLayer.fillColor = nil;
+    [self.layer addSublayer:_markerLayer];
+    _pairDivider = [[NSView alloc] initWithFrame:NSZeroRect];
+    _pairDivider.wantsLayer = YES;
+    [self addSubview:_pairDivider];
     [self setAccessibilityElement:YES];
     [self setAccessibilityRole:NSAccessibilityRadioButtonRole];
 
@@ -90,109 +123,102 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 
 - (NSBezierPath *)tabOutline {
-    NSString *theme = FIDesign(@"tabDesign");
-    if (self.leadingTab) {
-        CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds) - 2;
-        NSBezierPath *edge = [NSBezierPath bezierPath];
-        [edge moveToPoint:NSZeroPoint];
-        [edge lineToPoint:NSMakePoint(0,h)];
-        [edge lineToPoint:NSMakePoint(w-23,h)];
-        [edge curveToPoint:NSMakePoint(w-12,h-9) controlPoint1:NSMakePoint(w-17,h) controlPoint2:NSMakePoint(w-13,h-3)];
-        [edge lineToPoint:NSMakePoint(w-10,10)];
-        [edge curveToPoint:NSMakePoint(w,0) controlPoint1:NSMakePoint(w-8,3) controlPoint2:NSMakePoint(w-6,0)];
-        return edge;
+    CGFloat w=NSWidth(self.bounds), h=NSHeight(self.bounds)-2;
+    NSString *shape=FITabShape();
+    if ([shape isEqual:@"capsule"])
+        return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,7,3) xRadius:14 yRadius:14];
+    if ([shape isEqual:@"rounded"])
+        return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,4,2) xRadius:7 yRadius:7];
+    NSBezierPath *path=[NSBezierPath bezierPath];
+    [path moveToPoint:NSZeroPoint];
+    if ([shape isEqual:@"slanted"]) {
+        [path lineToPoint:NSMakePoint(14,h-8)];
+        [path curveToPoint:NSMakePoint(26,h) controlPoint1:NSMakePoint(17,h) controlPoint2:NSMakePoint(20,h)];
+        [path lineToPoint:NSMakePoint(w-26,h)];
+        [path curveToPoint:NSMakePoint(w-14,h-8) controlPoint1:NSMakePoint(w-20,h) controlPoint2:NSMakePoint(w-17,h)];
+        [path lineToPoint:NSMakePoint(w,0)];
+        return path;
     }
-    if ([theme isEqualToString:@"mist"]) {
-        return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 7, 3) xRadius:15 yRadius:15];
+    if ([shape isEqual:@"compact"]) {
+        [path curveToPoint:NSMakePoint(10,10) controlPoint1:NSMakePoint(6,0) controlPoint2:NSMakePoint(8,3)];
+        [path lineToPoint:NSMakePoint(12,h-9)];
+        [path curveToPoint:NSMakePoint(23,h) controlPoint1:NSMakePoint(13,h-3) controlPoint2:NSMakePoint(17,h)];
+        [path lineToPoint:NSMakePoint(w-23,h)];
+        [path curveToPoint:NSMakePoint(w-12,h-9) controlPoint1:NSMakePoint(w-17,h) controlPoint2:NSMakePoint(w-13,h-3)];
+        [path lineToPoint:NSMakePoint(w-10,10)];
+        [path curveToPoint:NSMakePoint(w,0) controlPoint1:NSMakePoint(w-8,3) controlPoint2:NSMakePoint(w-6,0)];
+        return path;
     }
-    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds) - 2.0;
-    if ([theme isEqualToString:@"spectrum"]) {
-        NSBezierPath *slanted = [NSBezierPath bezierPath];
-        [slanted moveToPoint:NSMakePoint(0, 0)];
-        [slanted lineToPoint:NSMakePoint(14, h - 8)];
-        [slanted curveToPoint:NSMakePoint(26, h) controlPoint1:NSMakePoint(17, h) controlPoint2:NSMakePoint(20, h)];
-        [slanted lineToPoint:NSMakePoint(w - 26, h)];
-        [slanted curveToPoint:NSMakePoint(w - 14, h - 8) controlPoint1:NSMakePoint(w - 20, h) controlPoint2:NSMakePoint(w - 17, h)];
-        [slanted lineToPoint:NSMakePoint(w, 0)];
-        return slanted;
-    }
-    NSBezierPath *path = [NSBezierPath bezierPath];
-    [path moveToPoint:NSMakePoint(0, 0)];
-    [path curveToPoint:NSMakePoint(10, 10) controlPoint1:NSMakePoint(6, 0) controlPoint2:NSMakePoint(8, 3)];
-    [path lineToPoint:NSMakePoint(12, h - 9)];
-    [path curveToPoint:NSMakePoint(23, h) controlPoint1:NSMakePoint(13, h - 3) controlPoint2:NSMakePoint(17, h)];
-    [path lineToPoint:NSMakePoint(w - 23, h)];
-    [path curveToPoint:NSMakePoint(w - 12, h - 9) controlPoint1:NSMakePoint(w - 17, h) controlPoint2:NSMakePoint(w - 13, h - 3)];
-    [path lineToPoint:NSMakePoint(w - 10, 10)];
-    [path curveToPoint:NSMakePoint(w, 0) controlPoint1:NSMakePoint(w - 8, 3) controlPoint2:NSMakePoint(w - 6, 0)];
-    return path;
+    [path curveToPoint:NSMakePoint(14,h*.5) controlPoint1:NSMakePoint(10,0) controlPoint2:NSMakePoint(12,h*.2)];
+    [path curveToPoint:NSMakePoint(28,h) controlPoint1:NSMakePoint(16,h*.8) controlPoint2:NSMakePoint(18,h)];
+    [path lineToPoint:NSMakePoint(w-28,h)];
+    [path curveToPoint:NSMakePoint(w-14,h*.5) controlPoint1:NSMakePoint(w-18,h) controlPoint2:NSMakePoint(w-16,h*.8)];
+    [path curveToPoint:NSMakePoint(w,0) controlPoint1:NSMakePoint(w-12,h*.2) controlPoint2:NSMakePoint(w-10,0)];
+    return path; // Deliberately open: no stroke along the toolbar connection.
 }
 
-- (void)drawRect:(NSRect)dirtyRect {
-    NSBezierPath *outline = [self tabOutline];
-    BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
-        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
-    NSColor *base = dark ? [NSColor colorWithWhite:self.selected ? 0.19 : 0.13 alpha:self.selected ? 0.92 : 0.65]
-        : [NSColor colorWithWhite:1 alpha:self.selected ? 0.96 : 0.50];
-    NSString *theme = FIDesign(@"tabDesign");
-    BOOL custom = ![theme isEqualToString:@"chromium"];
-    NSColor *accent = FIDesignAccent(theme, (NSUInteger)MAX(0, self.closeButton.tag));
-    BOOL luminous = [@[@"aurora", @"glacier", @"spectrum"] containsObject:theme];
-    if (custom) {
-        dark = FIDesignDark(theme);
-        base = dark ? [NSColor colorWithWhite:0.08 alpha:self.selected ? 0.78 : 0.45]
-                    : [NSColor colorWithWhite:1 alpha:self.selected ? 0.92 : 0.40];
-        if (luminous || [theme isEqualToString:@"candy"])
-            base = [base blendedColorWithFraction:self.selected ? 0.40 : 0.17 ofColor:accent];
-        if (luminous && FIFlag(@"liquidGlassEnabled", YES))
-            base = [base colorWithAlphaComponent:self.selected ? .65 : .35];
-        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ||
-            NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
-            base = [base colorWithAlphaComponent:1];
-        NSColor *text = dark ? NSColor.whiteColor : NSColor.blackColor;
-        self.label.textColor = self.secondLabel.textColor = [text colorWithAlphaComponent:self.selected ? 1 : 0.78];
-        self.closeButton.contentTintColor = text;
-    }
-    [NSGraphicsContext saveGraphicsState];
-    NSShadow *shadow = [NSShadow new];
-    shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:self.selected ? 0.23 : 0.10];
-    shadow.shadowBlurRadius = self.selected ? 5 : 2;
-    shadow.shadowOffset = NSMakeSize(0,-1);
-    if (custom && luminous && self.selected) {
-        shadow.shadowColor = [accent colorWithAlphaComponent:0.8];
-        shadow.shadowBlurRadius = 9;
-        shadow.shadowOffset = NSZeroSize;
-    }
-    [shadow set];
-    [base setFill];
-    [outline fill];
-    [NSGraphicsContext restoreGraphicsState];
-    NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:
-        [NSColor.whiteColor colorWithAlphaComponent:dark ? 0.015 : 0.03]
-        endingColor:[NSColor.whiteColor colorWithAlphaComponent:self.selected ? 0.15 : self.hovered ? 0.13 : 0.065]];
-    [sheen drawInBezierPath:outline angle:90];
-    [(dark ? [NSColor.whiteColor colorWithAlphaComponent:self.selected ? 0.30 : 0.14]
-        : [NSColor.blackColor colorWithAlphaComponent:self.selected ? 0.19 : 0.10]) setStroke];
-    outline.lineWidth = 0.5;
-    [outline stroke]; // Open bottom joins the active tab to the control surface.
-    if (custom && (luminous || [theme isEqualToString:@"spectrum"])) {
-        [[accent colorWithAlphaComponent:self.selected ? 0.95 : 0.38] setStroke];
-        outline.lineWidth = self.selected ? 1.2 : 0.6;
-        [outline stroke];
-    }
-    if (self.paired) {
-        [NSColor.separatorColor setStroke];
-        NSBezierPath *separator = [NSBezierPath bezierPath];
-        CGFloat middle = (NSWidth(self.bounds) - 25) / 2 + 5;
-        [separator moveToPoint:NSMakePoint(middle, 8)];
-        [separator lineToPoint:NSMakePoint(middle, NSHeight(self.bounds) - 9)];
-        separator.lineWidth = 0.5;
-        [separator stroke];
-    }
+static NSColor *FITextOnColor(NSColor *background) {
+    NSColor *rgb=[background colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    CGFloat luminance=rgb.redComponent*.2126+rgb.greenComponent*.7152+rgb.blueComponent*.0722;
+    return luminance>.55 ? [NSColor colorWithWhite:.10 alpha:1] : [NSColor colorWithWhite:.96 alpha:1];
 }
+
+- (void)updateAppearanceAnimated:(BOOL)animated {
+    if (!self.fillLayer) return;
+    NSString *theme=FIDesign(@"tabDesign");
+    NSColor *strip=FIWindowPalette(self.window,theme,@"Tab strip");
+    NSColor *top=self.selected ? FIWindowPalette(self.window,theme,@"Active tab") : strip;
+    NSColor *bottom=self.selected ? FIChromeColor(self.window) : strip;
+    if (self.hovered && !self.selected) top=bottom=[strip blendedColorWithFraction:.16 ofColor:FIWindowPalette(self.window,theme,@"Active tab")];
+    NSArray *colors=@[(__bridge id)top.CGColor,(__bridge id)bottom.CGColor];
+    if (![self.fillLayer.colors isEqual:colors]) {
+        NSArray *from=((CAGradientLayer *)self.fillLayer.presentationLayer).colors ?: self.fillLayer.colors;
+        if (!from && animated) from=@[(__bridge id)strip.CGColor,(__bridge id)strip.CGColor];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.fillLayer.colors=colors;
+        [CATransaction commit];
+        if (animated && from && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"colors"];
+            fade.fromValue=from;
+            fade.toValue=colors;
+            fade.duration=self.hovered ? .12 : .18;
+            fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [self.fillLayer addAnimation:fade forKey:@"appearance"];
+        }
+    }
+    NSColor *text=FITextOnColor([top blendedColorWithFraction:.5 ofColor:bottom]);
+    self.label.textColor=self.secondLabel.textColor=[text colorWithAlphaComponent:self.selected ? 1 : .78];
+    self.closeButton.contentTintColor=self.label.textColor;
+    self.edgeLayer.strokeColor=[text colorWithAlphaComponent:self.selected ? .14 : .07].CGColor;
+    self.pairDivider.layer.backgroundColor=[text colorWithAlphaComponent:.16].CGColor;
+    self.pairDivider.hidden=!self.paired;
+    self.markerLayer.hidden=!FIFlag(@"tabColorsEnabled",NO);
+    NSUInteger identity=(self.targetWindow.representedURL.path ?: self.targetWindow.title ?: @"Finder").hash;
+    self.markerLayer.strokeColor=FIDesignAccent(theme,identity%17).CGColor;
+}
+
+- (void)drawRect:(NSRect)dirtyRect { [self updateAppearanceAnimated:NO]; }
 
 - (void)layout {
     [super layout];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.fillLayer.frame=self.bounds;
+    self.fillMask.frame=self.bounds;
+    self.edgeLayer.frame=self.bounds;
+    self.markerLayer.frame=self.bounds;
+    NSBezierPath *outline=[self tabOutline];
+    self.fillMask.path=outline.CGPath;
+    self.edgeLayer.path=outline.CGPath;
+    CGMutablePathRef mark=CGPathCreateMutable();
+    CGPathMoveToPoint(mark,NULL,30,NSHeight(self.bounds)-3);
+    CGPathAddLineToPoint(mark,NULL,MAX(30,NSWidth(self.bounds)-30),NSHeight(self.bounds)-3);
+    self.markerLayer.path=mark;
+    CGPathRelease(mark);
+    [CATransaction commit];
+    self.pairDivider.frame=NSMakeRect(NSWidth(self.bounds)/2,7,.5,MAX(0,NSHeight(self.bounds)-14));
+    [self updateAppearanceAnimated:NO];
     CGFloat center = NSMidY(self.bounds) - 1;
     self.iconView.frame = NSMakeRect(21, center - 8, 16, 16);
     self.closeButton.frame = NSMakeRect(NSWidth(self.bounds) - 34, center - 9, 18, 18);
@@ -204,10 +230,9 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 }
 
 - (void)setSelected:(BOOL)selected {
-    if (_selected != selected) { _selected = selected; self.needsDisplay = YES; }
-    self.label.textColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
-    self.secondLabel.textColor = self.label.textColor;
-    self.closeButton.contentTintColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    BOOL changed=_selected!=selected;
+    _selected=selected;
+    [self updateAppearanceAnimated:changed];
     [self setAccessibilityValue:@(selected)];
 }
 
@@ -220,8 +245,8 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     [self addTrackingArea:self.tracking];
 }
 
-- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; self.needsDisplay = YES; }
-- (void)mouseExited:(NSEvent *)event { self.hovered = NO; self.needsDisplay = YES; }
+- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; [self updateAppearanceAnimated:YES]; }
+- (void)mouseExited:(NSEvent *)event { self.hovered = NO; [self updateAppearanceAnimated:YES]; }
 
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
@@ -229,7 +254,38 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     return self;
 }
 
-- (void)mouseDown:(NSEvent *)event { [self accessibilityPerformPress]; }
+- (void)mouseDown:(NSEvent *)event {
+    FinderiumTabStrip *strip=nil;
+    for (NSView *view=self.superview; view; view=view.superview)
+        if ([view isKindOfClass:FinderiumTabStrip.class]) { strip=(FinderiumTabStrip *)view; break; }
+    if (!strip) return;
+    NSWindow *target=self.targetWindow;
+    NSPoint origin=event.locationInWindow;
+    BOOL dragged=NO;
+    while (YES) {
+        NSEvent *next=[self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp];
+        if (!next || next.type==NSEventTypeLeftMouseUp) break;
+        if (!dragged && hypot(next.locationInWindow.x-origin.x,next.locationInWindow.y-origin.y)<4) continue;
+        dragged=YES;
+        NSView *container=strip.tabContainer;
+        NSScrollView *scroll=strip.scrollView;
+        NSPoint local=[scroll convertPoint:next.locationInWindow fromView:nil];
+        NSPoint scrollOrigin=scroll.contentView.bounds.origin;
+        CGFloat limit=MAX(0,NSWidth(container.bounds)-NSWidth(scroll.contentView.bounds));
+        if (local.x<20) scrollOrigin.x=MAX(0,scrollOrigin.x-18);
+        else if (local.x>NSWidth(scroll.bounds)-20) scrollOrigin.x=MIN(limit,scrollOrigin.x+18);
+        [scroll.contentView scrollToPoint:scrollOrigin];
+        [scroll reflectScrolledClipView:scroll.contentView];
+        NSPoint point=[container convertPoint:next.locationInWindow fromView:nil];
+        NSArray *tabs=strip.tabs;
+        NSUInteger destination=tabs.count ? tabs.count-1 : 0;
+        for (NSUInteger i=0;i<tabs.count;i++) {
+            if (point.x<NSMidX(((NSView *)tabs[i]).frame)) { destination=i; break; }
+        }
+        [strip moveTabWindow:target toIndex:destination];
+    }
+    [self accessibilityPerformPress];
+}
 
 - (BOOL)accessibilityPerformPress {
     NSWindow *host = self.window;
@@ -240,16 +296,6 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     FIAttachTabStrip(self.targetWindow);
     return YES;
 }
-@end
-
-@interface FinderiumTabStrip ()
-@property (nonatomic, strong) NSMutableArray<FinderiumTabView *> *tabs;
-@property (nonatomic, strong) NSScrollView *scrollView;
-@property (nonatomic, strong) NSView *tabContainer;
-@property (nonatomic, strong) FinderiumTabBackdrop *backdrop;
-@property (nonatomic, strong) NSButton *plusButton;
-@property (nonatomic, strong) NSTimer *timer;
-@property (nonatomic, weak) NSWindow *previousSelection;
 @end
 
 @implementation FinderiumTabStrip
@@ -316,21 +362,22 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     BOOL selectionChanged = self.previousSelection != selected;
     self.previousSelection = selected;
 
-    while (self.tabs.count > windows.count) {
-        [self.tabs.lastObject removeFromSuperview];
-        [self.tabs removeLastObject];
+    NSMutableArray *ordered=[NSMutableArray array];
+    for (NSWindow *window in windows) {
+        FinderiumTabView *match=nil;
+        for (FinderiumTabView *tab in self.tabs) if (tab.targetWindow==window) { match=tab; break; }
+        if (!match) { match=[[FinderiumTabView alloc] initWithWindow:window selected:NO]; [self.tabContainer addSubview:match]; }
+        [ordered addObject:match];
     }
-    while (self.tabs.count < windows.count) {
-        FinderiumTabView *tab = [[FinderiumTabView alloc] initWithWindow:windows[self.tabs.count] selected:NO];
-        [self.tabContainer addSubview:tab];
-        [self.tabs addObject:tab];
-    }
+    for (FinderiumTabView *tab in self.tabs) if (![ordered containsObject:tab]) [tab removeFromSuperview];
+    self.tabs=ordered;
+    self.plusButton.contentTintColor=FITextOnColor(FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip"));
+    self.backdrop.needsDisplay=YES;
     FinderiumTabView *active = nil;
     for (NSUInteger i = 0; i < windows.count; i++) {
         NSWindow *window = windows[i];
         FinderiumTabView *tab = self.tabs[i];
         tab.targetWindow = window;
-        tab.leadingTab = i == 0;
         NSArray<NSString *> *pairTitles = [FinderiumDualMode pairedTabTitlesForWindow:window];
         tab.paired = pairTitles.count == 2;
         tab.secondLabel.hidden = !tab.paired;
@@ -378,7 +425,16 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     CGFloat x = 0;
     for (NSUInteger i = 0; i < count; i++) {
         CGFloat tabWidth = width * (self.tabs[i].paired ? 2 : 1);
-        self.tabs[i].frame = NSMakeRect(x, 0, tabWidth, height);
+        NSRect frame=NSMakeRect(x,0,tabWidth,height);
+        if (!NSEqualRects(self.tabs[i].frame,frame)) {
+            if (self.animateReorder && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+                [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+                    context.duration=.18;
+                    context.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+                    self.tabs[i].animator.frame=frame;
+                } completionHandler:nil];
+            } else self.tabs[i].frame=frame;
+        }
         x += tabWidth - FITabOverlap;
         [self.tabs[i] setNeedsLayout:YES];
     }
@@ -387,6 +443,27 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 }
 
 - (void)layout { [super layout]; [self layoutTabs]; }
+
+- (BOOL)moveTabWindow:(NSWindow *)window toIndex:(NSUInteger)index {
+    NSWindowTabGroup *group=self.hostWindow.tabGroup;
+    NSArray *before=group.windows;
+    NSUInteger source=[before indexOfObjectIdenticalTo:window];
+    if (!FIFlag(@"tabsEnabled",YES) || self.reordering || source==NSNotFound || index>=before.count || source==index) return NO;
+    NSWindow *selected=group.selectedWindow;
+    self.reordering=YES;
+    BOOL moved=NO;
+    @try {
+        [group insertWindow:window atIndex:(NSInteger)index];
+        if ([group.windows containsObject:selected]) group.selectedWindow=selected;
+        moved=[group.windows indexOfObjectIdenticalTo:window]==index;
+    } @catch (NSException *exception) {
+        NSLog(@"[Finderium] Tab reorder interrupted: %@",exception.name);
+    } @finally { self.reordering=NO; }
+    self.animateReorder=moved;
+    [self refresh];
+    self.animateReorder=NO;
+    return moved;
+}
 
 - (void)closeTab:(NSButton *)sender {
     NSInteger index = sender.tag;
@@ -402,7 +479,7 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
     [FinderiumDualMode refreshAll];
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.19 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.22 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
         getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
         [FinderiumDualMode layoutReportForWindow:host]];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];

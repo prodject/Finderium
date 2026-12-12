@@ -3,15 +3,34 @@
 
 import Foundation
 
-public enum FinderiumDesign: String, CaseIterable {
-    case chromium, glacier, pearl, obsidian, candy, mist, aurora, twilight, spectrum
-    public var title: String { rawValue.capitalized }
+public enum FinderiumTabShape: String, CaseIterable {
+    case chromium, compact, capsule, slanted, rounded
+    public var title: String {
+        switch self {
+        case .chromium: return "Chromium"
+        case .compact: return "Компактные"
+        case .capsule: return "Капсулы"
+        case .slanted: return "Скошенные"
+        case .rounded: return "Скруглённые"
+        }
+    }
+    public static func legacy(_ design: FinderiumDesign) -> Self {
+        switch design {
+        case .mist, .minimalList: return .capsule
+        case .spectrum, .colorRibbon: return .slanted
+        case .obsidian, .charcoalDarkRU, .midnightBlue: return .compact
+        default: return .chromium
+        }
+    }
 }
 
 public enum FinderiumDefaults {
     public static let liquidGlass = "liquidGlassEnabled"
     public static let clearGlass = "clearGlassEnabled"
-    public static let glassGlow = "glassGlowEnabled"
+    public static let contentTint = "contentTintEnabled"
+    public static let tabColors = "tabColorsEnabled"
+    public static let tabShape = "tabShape"
+    public static let transparencyPercent = "transparencyPercent"
     public static let tabDesign = "tabDesign"
     public static let finderDesign = "finderDesign"
 
@@ -23,6 +42,29 @@ public enum FinderiumDefaults {
         let store = defaults()
         store.set(design.rawValue, forKey: key)
         if key == finderDesign { store.set(design.rawValue, forKey: tabDesign) }
+        store.synchronize()
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.finderium.preferencesChanged"), object: nil,
+            userInfo: nil, deliverImmediately: true)
+    }
+
+    public static var shape: FinderiumTabShape {
+        FinderiumTabShape(rawValue: defaults().string(forKey: tabShape) ?? "")
+            ?? .legacy(design(for: tabDesign))
+    }
+    public static var transparency: Int {
+        let value = defaults().object(forKey: transparencyPercent) as? NSNumber
+        return min(100, max(0, value?.intValue ?? 60))
+    }
+    public static func setShape(_ shape: FinderiumTabShape) {
+        setValue(shape.rawValue, for: tabShape)
+    }
+    public static func setTransparency(_ percent: Int) {
+        setValue(min(100, max(0, percent)), for: transparencyPercent)
+    }
+    private static func setValue(_ value: Any, for key: String) {
+        let store = defaults()
+        store.set(value, forKey: key)
         store.synchronize()
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name("com.finderium.preferencesChanged"), object: nil,
@@ -44,10 +86,17 @@ public enum FinderiumDefaults {
     }
 
     public static func registerDefaults() {
-        defaults().register(defaults: [
-            liquidGlass: true,
-            clearGlass: true,
-            glassGlow: true,
+        let store = defaults()
+        if store.object(forKey: tabShape) == nil {
+            store.set(FinderiumTabShape.legacy(design(for: tabDesign)).rawValue, forKey: tabShape)
+            store.synchronize()
+        }
+        store.register(defaults: [
+            liquidGlass: false,
+            clearGlass: false,
+            transparencyPercent: 60,
+            contentTint: false,
+            tabColors: false,
             service: true,
             tabs: true,
             dualMode: true,

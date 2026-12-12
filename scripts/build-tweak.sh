@@ -3,6 +3,7 @@
 # arm64e is required for Finder injection.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$ROOT/scripts/generate-palettes.py"
 BUILD="$ROOT/build"
 CC="$(xcrun -find clang)"
 SDK="$(xcrun --show-sdk-path)"

@@ -1,0 +1,189 @@
+[
+  {
+    "name": "Classic Light RU",
+    "source": "русское_окно_finder_с_файлами_и_папками.png",
+    "colors": {
+      "Tab strip": "#D6D6EC",
+      "Active tab": "#F5F5FA",
+      "Toolbar": "#E0E2ED",
+      "Sidebar": "#DFE0F2",
+      "Content": "#FCFCFD"
+    }
+  },
+  {
+    "name": "Graphite Dark",
+    "source": "тёмный_finder_проекты_и_файлы.png",
+    "colors": {
+      "Tab strip": "#222434",
+      "Active tab": "#41424E",
+      "Toolbar": "#26272F",
+      "Sidebar": "#1F202B",
+      "Content": "#12131A"
+    }
+  },
+  {
+    "name": "Midnight Blue",
+    "source": "тёмный_finder_проекты_и_ресурсы.png",
+    "colors": {
+      "Tab strip": "#1D1724",
+      "Active tab": "#37407A",
+      "Toolbar": "#181D2B",
+      "Sidebar": "#212434",
+      "Content": "#111C32"
+    }
+  },
+  {
+    "name": "Pastel Prism",
+    "source": "пастельный_finder_файлы_и_папки_в_облаке.png",
+    "colors": {
+      "Tab strip": "#C6C5FB",
+      "Active tab": "#E4EEFD",
+      "Toolbar": "#F3F1FB",
+      "Sidebar": "#E8E6FC",
+      "Content": "#F7F2F9"
+    }
+  },
+  {
+    "name": "Classic Light",
+    "source": "проекты_в_finder_macos_27.2.1.png",
+    "colors": {
+      "Tab strip": "#DEDEE9",
+      "Active tab": "#FAFAFC",
+      "Toolbar": "#F4F4F8",
+      "Sidebar": "#E3E8F2",
+      "Content": "#FEFEFE"
+    }
+  },
+  {
+    "name": "Violet Glass Dark",
+    "source": "тёмный_finder_на_фиолетовых_волнах.png",
+    "colors": {
+      "Tab strip": "#2D286F",
+      "Active tab": "#5C3B92",
+      "Toolbar": "#232143",
+      "Sidebar": "#23224B",
+      "Content": "#261F52"
+    }
+  },
+  {
+    "name": "Minimal Light",
+    "source": "минималистичное_окно_finder_мои_файлы.png",
+    "colors": {
+      "Tab strip": "#EFEFF2",
+      "Active tab": "#FEFEFE",
+      "Toolbar": "#FBFBFB",
+      "Sidebar": "#F3F3F5",
+      "Content": "#FEFEFE"
+    }
+  },
+  {
+    "name": "Neon Aurora",
+    "source": "футуристический_finder_на_фоне_неона.png",
+    "colors": {
+      "Tab strip": "#A553BB",
+      "Active tab": "#4B44C9",
+      "Toolbar": "#3D3D77",
+      "Sidebar": "#513C8F",
+      "Content": "#373996"
+    }
+  },
+  {
+    "name": "Blue Glass",
+    "source": "футуристический_finder_в_жидком_стекле.png",
+    "colors": {
+      "Tab strip": "#3A568E",
+      "Active tab": "#9FB3E4",
+      "Toolbar": "#698FC0",
+      "Sidebar": "#3C4A8A",
+      "Content": "#3D5A91"
+    }
+  },
+  {
+    "name": "Color Accent Dark",
+    "source": "рабочая_папка_finder_в_тёмном_режиме.png",
+    "colors": {
+      "Tab strip": "#1E1D36",
+      "Active tab": "#513A8C",
+      "Toolbar": "#1C1C25",
+      "Sidebar": "#25233C",
+      "Content": "#161520"
+    }
+  },
+  {
+    "name": "Color Ribbon",
+    "source": "проекты_в_finder_на_macos.png",
+    "colors": {
+      "Tab strip": "#CCCAD6",
+      "Active tab": "#7CA2EC",
+      "Toolbar": "#E6E2F8",
+      "Sidebar": "#CFCEEA",
+      "Content": "#F0EFF4"
+    }
+  },
+  {
+    "name": "Frosted Light",
+    "source": "прозрачный_finder_macos_с_вкладками.png",
+    "colors": {
+      "Tab strip": "#E8E9F5",
+      "Active tab": "#F9F8FB",
+      "Toolbar": "#F4F4F9",
+      "Sidebar": "#F0EEF4",
+      "Content": "#FAF9FC"
+    }
+  },
+  {
+    "name": "Charcoal Dark RU",
+    "source": "a_dark_macos_style_finder_window_concept_macos_27.png",
+    "colors": {
+      "Tab strip": "#16161E",
+      "Active tab": "#403E56",
+      "Toolbar": "#1F1F29",
+      "Sidebar": "#383440",
+      "Content": "#17171E"
+    }
+  },
+  {
+    "name": "Floating Glass",
+    "source": "футуристичный_finder_в_стиле_жидкого_стекла.png",
+    "colors": {
+      "Tab strip": "#91A0DE",
+      "Active tab": "#A2BAF1",
+      "Toolbar": "#D4DCF8",
+      "Sidebar": "#CFD7F0",
+      "Content": "#7EA1E2"
+    }
+  },
+  {
+    "name": "Side Tabs",
+    "source": "finder_работа_с_вкладками_и_проектами.png",
+    "colors": {
+      "Tab strip": "#DBDAEB",
+      "Active tab": "#1583FA",
+      "Toolbar": "#EDECFB",
+      "Sidebar": "#E0DFF5",
+      "Content": "#FCFCFD"
+    }
+  },
+  {
+    "name": "Minimal List",
+    "source": "минималистичный_finder_с_файлами_и_папками.png",
+    "colors": {
+      "Tab strip": "#EBECF0",
+      "Active tab": "#FBFBFD",
+      "Toolbar": "#F9F9FB",
+      "Sidebar": "#F3F3F5",
+      "Content": "#FDFDFD"
+    }
+  },
+  {
+    "name": "Stacked Tabs",
+    "source": "концепт_finder_макеты_в_macos_27.png",
+    "colors": {
+      "Tab strip": "#A878B9",
+      "Active tab": "#DBD7ED",
+      "Toolbar": "#E6E0EC",
+      "Sidebar": "#D8D2EA",
+      "Content": "#F2F1F6"
+    }
+  }
+]

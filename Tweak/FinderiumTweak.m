@@ -126,71 +126,54 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
 }
 
 // Paint materials under native controls, never tint text with a window overlay.
-static NSColor *FIThemeColor(CGFloat r, CGFloat g, CGFloat b) {
-    return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1];
-}
-static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
-    if ([theme isEqual:@"obsidian"]) return @[FIThemeColor(.035,.05,.09), FIThemeColor(.12,.15,.23), FIThemeColor(.025,.035,.065)];
-    if ([theme isEqual:@"candy"]) return @[FIThemeColor(.98,.75,.91), FIThemeColor(.78,.76,1), FIThemeColor(.64,.91,.96)];
-    if ([theme isEqual:@"mist"]) return @[FIThemeColor(.88,.92,.97), FIThemeColor(.98,.99,1), FIThemeColor(.79,.85,.92)];
-    if ([theme isEqual:@"pearl"]) return @[FIThemeColor(.91,.87,.96), FIThemeColor(1,.98,.95), FIThemeColor(.85,.87,.94)];
-    if ([theme isEqual:@"aurora"]) return @[FIThemeColor(.64,.15,.81), FIThemeColor(.17,.22,.67), FIThemeColor(.20,.50,.96)];
-    if ([theme isEqual:@"twilight"]) return @[FIThemeColor(.27,.17,.43), FIThemeColor(.14,.14,.32), FIThemeColor(.29,.25,.53)];
-    if ([theme isEqual:@"spectrum"]) return @[FIThemeColor(.44,.22,.59), FIThemeColor(.17,.24,.40), FIThemeColor(.16,.43,.65)];
-    return @[FIThemeColor(.43,.58,.96), FIThemeColor(.18,.46,.74), FIThemeColor(.40,.73,1)];
-}
-
 @interface FinderiumDesignTint : NSView
 @property (nonatomic, copy) NSString *theme;
+@property (nonatomic, copy) NSString *role;
 @property (nonatomic) BOOL sidebar;
 @end
 @implementation FinderiumDesignTint
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-    BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
-    BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
-    BOOL luminous = [@[@"aurora", @"glacier"] containsObject:self.theme];
-    CGFloat opacity = reduce ? 1 : luminous ? .42 : .60;
-    if (self.sidebar) {
-        [[FIThemePalette(self.theme)[1] colorWithAlphaComponent:.16] setFill];
-        NSRectFill(self.bounds);
+    NSColor *color = FIWindowPalette(self.window, self.theme, self.role ?: @"Content");
+    if ([self.role isEqual:@"Content"] && FIFlag(@"contentTintEnabled",NO)) {
+        NSColor *rgb=[color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        BOOL dark=rgb.redComponent*.2126+rgb.greenComponent*.7152+rgb.blueComponent*.0722<.5;
+        NSColor *pink=[NSColor colorWithSRGBRed:dark ? .42 : .95 green:dark ? .26 : .78 blue:dark ? .55 : .90 alpha:1];
+        NSColor *blue=[NSColor colorWithSRGBRed:dark ? .15 : .65 green:dark ? .32 : .85 blue:dark ? .48 : .91 alpha:1];
+        CGFloat alpha=FIBackgroundOpacity();
+        NSGradient *gradient=[[NSGradient alloc] initWithStartingColor:[[color blendedColorWithFraction:.45 ofColor:pink] colorWithAlphaComponent:alpha]
+            endingColor:[[color blendedColorWithFraction:.45 ofColor:blue] colorWithAlphaComponent:alpha]];
+        [gradient drawInRect:self.bounds angle:0];
         return;
     }
-    NSArray<NSColor *> *palette = FIThemePalette(self.theme);
-    NSGradient *tint = [[NSGradient alloc] initWithColors:@[
-        [palette[0] colorWithAlphaComponent:opacity],
-        [palette[1] colorWithAlphaComponent:opacity],
-        [palette[2] colorWithAlphaComponent:opacity]]];
-    [tint drawInRect:self.bounds angle:self.sidebar ? -65 : 0];
-    if (!reduce) {
-        NSGradient *light = [[NSGradient alloc] initWithStartingColor:
-            [NSColor.whiteColor colorWithAlphaComponent:luminous ? .17 : .10]
-            endingColor:NSColor.clearColor];
-        [light drawInRect:self.bounds angle:self.sidebar ? 0 : -90];
-    }
-    if (!self.sidebar) return; // No full-width highlight stripe above the sidebar.
-    [[NSColor.whiteColor colorWithAlphaComponent:contrast ? .65 : .26] setStroke];
-    NSBezierPath *edge = [NSBezierPath bezierPath];
-    CGFloat x = NSMaxX(self.bounds) - .5;
-    [edge moveToPoint:self.sidebar ? NSMakePoint(x,0) : NSMakePoint(0,NSMaxY(self.bounds)-.5)];
-    [edge lineToPoint:self.sidebar ? NSMakePoint(x,NSMaxY(self.bounds)) : NSMakePoint(x,NSMaxY(self.bounds)-.5)];
-    edge.lineWidth = .5;
-    [edge stroke];
+    if ([self.role isEqual:@"Content"]) color=[color colorWithAlphaComponent:FIBackgroundOpacity()];
+    if (self.sidebar) color = [color colorWithAlphaComponent:.16];
+    [color setFill];
+    NSRectFill(self.bounds);
 }
+
 @end
 
-// Regional tints do not add another blur compositor over the unified glass.
+// Flat palette surfaces preserve the native glass controls above them.
 @interface FinderiumDesignSurface : NSView
 @property (nonatomic, strong) FinderiumDesignTint *tint;
+@property (nonatomic, strong) NSVisualEffectView *glass;
 @property (nonatomic, copy) NSString *theme;
+@property (nonatomic, copy) NSString *role;
 @property (nonatomic) BOOL sidebar;
 @end
 @implementation FinderiumDesignSurface
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.wantsLayer = YES;
+        _glass=[[NSVisualEffectView alloc] initWithFrame:self.bounds];
+        _glass.material=NSVisualEffectMaterialUnderWindowBackground;
+        _glass.blendingMode=NSVisualEffectBlendingModeBehindWindow;
+        _glass.state=NSVisualEffectStateActive;
+        _glass.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        _glass.hidden=YES;
+        [self addSubview:_glass];
         _tint = [[FinderiumDesignTint alloc] initWithFrame:self.bounds];
         _tint.wantsLayer = YES;
         _tint.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -205,52 +188,8 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
     self.tint.theme = theme;
     self.tint.needsDisplay = YES;
 }
+- (void)setRole:(NSString *)role { _role = [role copy]; self.tint.role = role; self.tint.needsDisplay = YES; }
 - (void)setSidebar:(BOOL)sidebar { _sidebar = sidebar; self.tint.sidebar = sidebar; self.tint.needsDisplay = YES; }
-@end
-
-// Only the perimeter is drawn above content. Its interior is fully transparent.
-@interface FinderiumDesignRim : NSView
-@property (nonatomic, copy) NSString *theme;
-@end
-@implementation FinderiumDesignRim
-- (NSView *)hitTest:(NSPoint)point { return nil; }
-- (BOOL)isAccessibilityElement { return NO; }
-- (void)drawRect:(NSRect)dirtyRect {
-    if (![@[@"aurora", @"glacier"] containsObject:self.theme]) return;
-    BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
-    NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1) xRadius:19 yRadius:19];
-    [NSGraphicsContext saveGraphicsState];
-    [rim addClip];
-    NSArray *colors = [self.theme isEqual:@"aurora"] ?
-        @[FIThemeColor(1,.24,.92), FIThemeColor(.35,.72,1), FIThemeColor(.65,.35,1)] :
-        @[FIThemeColor(.63,.77,1), FIThemeColor(.47,.89,1), NSColor.whiteColor];
-    NSGradient *glow = [[NSGradient alloc] initWithColors:colors];
-    // Broad soft inner halo, followed by a crisp specular edge.
-    if (!reduce) {
-        for (NSInteger i = 9; i > 0; i--) {
-            [[colors[0] colorWithAlphaComponent:.018] setStroke];
-            rim.lineWidth = i * 2;
-            [rim stroke];
-        }
-    }
-    [NSGraphicsContext saveGraphicsState];
-    rim.lineWidth = 2;
-    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 2) xRadius:18 yRadius:18];
-    NSBezierPath *band = [rim copy];
-    [band appendBezierPath:inner];
-    band.windingRule = NSWindingRuleEvenOdd;
-    [band addClip];
-    [glow drawInRect:self.bounds angle:20];
-    [NSGraphicsContext restoreGraphicsState];
-    [NSGraphicsContext restoreGraphicsState];
-}
-@end
-
-@interface FinderiumWindowGlass : NSGlassEffectView
-@end
-@implementation FinderiumWindowGlass
-- (NSView *)hitTest:(NSPoint)point { return nil; }
-- (BOOL)isAccessibilityElement { return NO; }
 @end
 
 @interface FinderiumFileSeparator : NSView
@@ -269,13 +208,10 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
 
 @interface FinderiumDesignState : NSObject
 @property (nonatomic, strong) NSAppearance *appearance;
-@property (nonatomic, strong) NSMapTable<NSTableRowView *, FinderiumFileSeparator *> *separators;
 @property (nonatomic) BOOL opaque;
+@property (nonatomic, strong) NSMapTable<NSTableRowView *, FinderiumFileSeparator *> *separators;
 @property (nonatomic, strong) NSColor *windowBackground;
-@property (nonatomic, strong) NSGlassEffectView *glass;
-@property (nonatomic, strong) NSMapTable<NSVisualEffectView *, id> *materials;
 @property (nonatomic, strong) NSMapTable<NSView *, FinderiumDesignSurface *> *surfaces;
-@property (nonatomic, strong) FinderiumDesignRim *rim;
 @property (nonatomic, strong) NSMapTable<NSView *, NSDictionary *> *backgrounds;
 @end
 @implementation FinderiumDesignState
@@ -311,40 +247,53 @@ static NSSet<NSView *> *FISidebarRoots(NSWindow *window) {
     return roots;
 }
 
+// Finder may wrap its file view in an intermediate document container.
+static BOOL FIContainsFileView(NSView *document) {
+    if (!document) return NO;
+    NSMutableArray<NSView *> *pending=[NSMutableArray arrayWithObject:document];
+    while (pending.count) {
+        NSView *view=pending.lastObject; [pending removeLastObject];
+        if ([view isKindOfClass:NSTableView.class] || [view isKindOfClass:NSCollectionView.class]) return YES;
+        if ([view isKindOfClass:NSTextView.class] || [NSStringFromClass(view.class) containsString:@"WebView"]) continue;
+        [pending addObjectsFromArray:view.subviews];
+    }
+    return NO;
+}
+
 static void FIApplyWindowDesign(NSWindow *window) {
     static char stateKey;
     FinderiumDesignState *state = objc_getAssociatedObject(window, &stateKey);
     NSString *theme = FIDesign(@"finderDesign");
-    if (!FIFlag(@"serviceEnabled", YES) || [theme isEqualToString:@"chromium"]) {
+    if (!FIFlag(@"serviceEnabled", YES) || ([theme isEqualToString:@"chromium"] && !FIFlag(@"liquidGlassEnabled",NO) && !FIFlag(@"contentTintEnabled",NO) && !FITransparentBackground())) {
         if (state) {
             window.appearance = state.appearance;
-            window.opaque = state.opaque;
             window.backgroundColor = state.windowBackground;
-            [state.glass removeFromSuperview];
-            for (NSView *separator in state.separators.objectEnumerator) [separator removeFromSuperview];
-            for (NSVisualEffectView *view in state.materials) {
-                id mask = [state.materials objectForKey:view];
-                view.maskImage = mask == NSNull.null ? nil : mask;
-            }
+            window.opaque=state.opaque;
+            for (NSView *line in state.separators.objectEnumerator) [line removeFromSuperview];
             for (NSView *view in state.backgrounds) {
                 NSDictionary *saved = [state.backgrounds objectForKey:view];
-                if ([view isKindOfClass:NSScrollView.class]) ((NSScrollView *)view).drawsBackground = [saved[@"draws"] boolValue];
-                if ([view isKindOfClass:NSClipView.class]) ((NSClipView *)view).drawsBackground = [saved[@"draws"] boolValue];
-                if ([view isKindOfClass:NSTableView.class]) {
-                    ((NSTableView *)view).backgroundColor = saved[@"color"] == NSNull.null ? nil : saved[@"color"];
-                    if (saved[@"alternating"]) ((NSTableView *)view).usesAlternatingRowBackgroundColors = [saved[@"alternating"] boolValue];
+                id color = saved[@"color"];
+                if (color == NSNull.null) color = nil;
+                if ([view isKindOfClass:NSScrollView.class]) {
+                    ((NSScrollView *)view).backgroundColor = color;
+                    ((NSScrollView *)view).drawsBackground = [saved[@"draws"] boolValue];
+                } else if ([view isKindOfClass:NSClipView.class]) {
+                    ((NSClipView *)view).backgroundColor = color;
+                    ((NSClipView *)view).drawsBackground = [saved[@"draws"] boolValue];
+                } else if ([view isKindOfClass:NSTableView.class]) {
+                    ((NSTableView *)view).backgroundColor = color;
+                    ((NSTableView *)view).usesAlternatingRowBackgroundColors = [saved[@"alternating"] boolValue];
+                } else if ([view isKindOfClass:NSCollectionView.class]) {
+                    id colors = saved[@"colors"];
+                    ((NSCollectionView *)view).backgroundColors = colors == NSNull.null ? nil : colors;
                 }
-                if ([view isKindOfClass:NSCollectionView.class]) ((NSCollectionView *)view).backgroundColors = saved[@"colors"] == NSNull.null ? nil : saved[@"colors"];
             }
-            // Table setters can recolor their rows, so restore per-row custom
-            // backgrounds only after every table has recovered its own flags.
-            for (NSView *view in state.backgrounds) {
-                NSDictionary *saved = [state.backgrounds objectForKey:view];
-                if ([view isKindOfClass:NSTableRowView.class] && saved[@"rowColor"])
-                    ((NSTableRowView *)view).backgroundColor = saved[@"rowColor"] == NSNull.null ? nil : saved[@"rowColor"];
+            for (NSTableRowView *row in state.backgrounds) {
+                NSDictionary *saved = [state.backgrounds objectForKey:row];
+                if ([row isKindOfClass:NSTableRowView.class] && saved[@"rowColor"])
+                    row.backgroundColor = saved[@"rowColor"] == NSNull.null ? nil : saved[@"rowColor"];
             }
-            for (FinderiumDesignSurface *surface in state.surfaces.objectEnumerator) [surface removeFromSuperview];
-            [state.rim removeFromSuperview];
+            for (NSView *surface in state.surfaces.objectEnumerator) [surface removeFromSuperview];
             objc_setAssociatedObject(window, &stateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         return;
@@ -352,214 +301,127 @@ static void FIApplyWindowDesign(NSWindow *window) {
     if (!state) {
         state = [FinderiumDesignState new];
         state.appearance = window.appearance;
-        state.opaque = window.opaque;
+        state.opaque=window.opaque;
         state.windowBackground = window.backgroundColor;
-        state.materials = [NSMapTable weakToStrongObjectsMapTable];
-        state.glass = [[FinderiumWindowGlass alloc] initWithFrame:NSZeroRect];
-        state.glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        state.glass.wantsLayer = YES;
-        state.glass.layer.zPosition = -1000;
-        state.glass.cornerRadius = 19;
         state.surfaces = [NSMapTable weakToStrongObjectsMapTable];
         state.backgrounds = [NSMapTable weakToStrongObjectsMapTable];
         state.separators = [NSMapTable weakToStrongObjectsMapTable];
-        state.rim = [[FinderiumDesignRim alloc] initWithFrame:NSZeroRect];
-        state.rim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         objc_setAssociatedObject(window, &stateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSAppearance *appearance = [NSAppearance appearanceNamed:FIDesignDark(theme) ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    NSAppearance *appearance = [theme isEqual:@"chromium"] ? state.appearance : [NSAppearance appearanceNamed:FIDesignDark(theme) ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     if (window.appearance != appearance) window.appearance = appearance;
+    NSColor *content = FIWindowPalette(window,theme, @"Content");
+    BOOL glass=FIFlag(@"liquidGlassEnabled",NO) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    BOOL translucent=glass || FITransparentBackground();
+    BOOL decorated=translucent || FIFlag(@"contentTintEnabled",NO);
+    window.opaque=translucent ? NO : state.opaque;
+    window.backgroundColor=translucent ? NSColor.clearColor : content;
+    NSColor *fileBackground=decorated ? NSColor.clearColor : content;
     NSView *root = window.contentView.superview;
     if (!root) return;
-    BOOL glassEnabled = FIFlag(@"liquidGlassEnabled", YES) &&
-        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency &&
-        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast &&
-        !(window.styleMask & NSWindowStyleMaskFullScreen);
-    window.opaque = glassEnabled ? NO : state.opaque;
-    window.backgroundColor = glassEnabled ? NSColor.clearColor : state.windowBackground;
-    if (glassEnabled) {
-        state.glass.style = FIFlag(@"clearGlassEnabled", YES) ? NSGlassEffectViewStyleClear : NSGlassEffectViewStyleRegular;
-        state.glass.tintColor = [FIThemePalette(theme)[1] colorWithAlphaComponent:.12];
-        if (state.glass.superview != root) {
-            [state.glass removeFromSuperview];
-            state.glass.frame = root.bounds;
-            [root addSubview:state.glass positioned:NSWindowBelow relativeTo:nil];
-        }
-        state.glass.hidden = NO;
-    } else {
-        [state.glass removeFromSuperview];
-    }
-    static NSImage *emptyMaterialMask;
-    if (!emptyMaterialMask) emptyMaterialMask = [[NSImage alloc] initWithSize:NSMakeSize(1,1)];
-    // Find actual sidebar/header materials, including ones recreated by Finder.
-    NSMapTable<NSView *, NSNumber *> *targets = [NSMapTable strongToStrongObjectsMapTable];
-    if (window.contentView) [targets setObject:@NO forKey:window.contentView];
-    NSSet<NSView *> *sidebarRoots = FISidebarRoots(window);
-    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:root];
+    NSSet *sidebarRoots = FISidebarRoots(window);
+    NSMapTable<NSView *, NSString *> *targets = [NSMapTable strongToStrongObjectsMapTable];
+    [targets setObject:@"Content" forKey:window.contentView];
+    NSMutableArray *views = [NSMutableArray arrayWithObject:root];
     while (views.count) {
         NSView *view = views.lastObject;
         [views removeLastObject];
-        if ([view isKindOfClass:FinderiumDesignSurface.class] || [view isKindOfClass:FinderiumDesignRim.class] ||
-            [view isKindOfClass:FinderiumWindowGlass.class]) continue;
-        NSString *viewClass = NSStringFromClass(view.class);
-        if ([viewClass containsString:@"QuickLook"] || [viewClass hasPrefix:@"QL"] ||
-            [viewClass containsString:@"WebView"] || [viewClass containsString:@"TextView"]) continue;
-        BOOL nativeSidebar = [sidebarRoots containsObject:view] ||
-            ([view isKindOfClass:NSVisualEffectView.class] && ((NSVisualEffectView *)view).material == NSVisualEffectMaterialSidebar);
-        if (nativeSidebar) {
-            [targets setObject:@YES forKey:view];
-            continue; // Only an owned tint child; never inspect/change native rows or material.
+        if ([view isKindOfClass:FinderiumDesignSurface.class] || [view isKindOfClass:FinderiumFileSeparator.class]) continue;
+        NSString *name = NSStringFromClass(view.class);
+        if ([name containsString:@"QuickLook"] || [name hasPrefix:@"QL"] || [name containsString:@"WebView"] || [view isKindOfClass:NSTextView.class]) continue;
+        if ([sidebarRoots containsObject:view] || ([view isKindOfClass:NSVisualEffectView.class] && ((NSVisualEffectView *)view).material == NSVisualEffectMaterialSidebar)) {
+            [targets setObject:@"Sidebar" forKey:view];
+            continue;
         }
-        if ([view isKindOfClass:NSVisualEffectView.class]) {
-            NSVisualEffectView *material = (NSVisualEffectView *)view;
-            if (![state.materials objectForKey:material])
-                [state.materials setObject:material.maskImage ?: NSNull.null forKey:material];
-            id original = [state.materials objectForKey:material];
-            // AppKit composites sidebar descendants into its material on some
-            // builds. Mask only leaf backgrounds so sidebar labels stay visible.
-            BOOL leafBackground = YES;
-            for (NSView *child in material.subviews)
-                if (![child isKindOfClass:FinderiumDesignSurface.class]) { leafBackground = NO; break; }
-            material.maskImage = glassEnabled && leafBackground ? emptyMaterialMask : (original == NSNull.null ? nil : original);
-        }
-        // Transparent file-list backgrounds expose the material below the real
-        // Finder views. Preserve every touched property for Chromium/Stop.
+        // Native materials, native glass controls, focus and selection are preserved.
+        if ([name containsString:@"NSTitlebarView"]) [targets setObject:@"Tab strip" forKey:view];
+        if ([name containsString:@"NSToolbarView"]) [targets setObject:@"Toolbar" forKey:view];
         if ([view isDescendantOf:window.contentView]) {
             NSDictionary *saved = [state.backgrounds objectForKey:view];
             if ([view isKindOfClass:NSTableView.class]) {
                 NSTableView *table = (NSTableView *)view;
                 [table enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *row, NSInteger index) {
                     if (!row) return;
-                    if (![state.backgrounds objectForKey:row])
-                        [state.backgrounds setObject:@{@"rowColor":row.backgroundColor ?: NSNull.null} forKey:row];
+                    if (![state.backgrounds objectForKey:row]) [state.backgrounds setObject:@{@"rowColor":row.backgroundColor ?: NSNull.null} forKey:row];
+                    row.backgroundColor = fileBackground;
                     FinderiumFileSeparator *line = [state.separators objectForKey:row];
-                    BOOL needsLine = index >= 0 && index < table.numberOfRows - 1 && !row.isGroupRowStyle &&
-                        table.style != NSTableViewStyleSourceList;
-                    if (!line && needsLine) {
+                    BOOL visible = index >= 0 && index < table.numberOfRows-1 && !row.isGroupRowStyle && table.style != NSTableViewStyleSourceList;
+                    if (!line && visible) {
                         line = [[FinderiumFileSeparator alloc] initWithFrame:NSZeroRect];
                         [row addSubview:line];
                         [state.separators setObject:line forKey:row];
                     }
                     if (line) {
-                        CGFloat pixel = 1.0 / MAX(1, window.backingScaleFactor);
-                        line.frame = NSMakeRect(8, row.isFlipped ? NSHeight(row.bounds)-pixel : 0,
-                            MAX(0, NSWidth(row.bounds)-16), pixel);
+                        CGFloat pixel = 1/MAX(1,window.backingScaleFactor);
+                        line.frame = NSMakeRect(8,row.isFlipped ? NSHeight(row.bounds)-pixel : 0,MAX(0,NSWidth(row.bounds)-16),pixel);
                         line.autoresizingMask = NSViewWidthSizable;
-                        line.hidden = !needsLine || row.isSelected;
+                        line.hidden = !visible || row.isSelected;
                         line.needsDisplay = YES;
                     }
                 }];
-                if (!saved) [state.backgrounds setObject:@{@"color":table.backgroundColor ?: NSNull.null,
-                    @"alternating":@(table.usesAlternatingRowBackgroundColors)} forKey:view];
-                table.backgroundColor = NSColor.clearColor;
-                if (table.usesAlternatingRowBackgroundColors) table.usesAlternatingRowBackgroundColors = NO;
+                if (!saved) [state.backgrounds setObject:@{@"color":table.backgroundColor ?: NSNull.null,@"alternating":@(table.usesAlternatingRowBackgroundColors)} forKey:view];
+                table.backgroundColor = fileBackground;
+                table.usesAlternatingRowBackgroundColors = NO;
             } else if ([view isKindOfClass:NSTableRowView.class]) {
-                // Row fill is independent of selection/drop highlighting. Do not
-                // touch selected, emphasized, dragging or cell/text backgrounds.
                 NSTableRowView *row = (NSTableRowView *)view;
-                if (!saved) [state.backgrounds setObject:@{@"rowColor":row.backgroundColor ?: NSNull.null} forKey:view];
-                if (row.backgroundColor.alphaComponent != 0) {
-                    row.backgroundColor = NSColor.clearColor;
-                    row.needsDisplay = YES;
-                }
+                if (!saved) [state.backgrounds setObject:@{@"rowColor":row.backgroundColor ?: NSNull.null} forKey:row];
+                row.backgroundColor = fileBackground;
             } else if ([view isKindOfClass:NSCollectionView.class]) {
                 NSCollectionView *collection = (NSCollectionView *)view;
                 if (!saved) [state.backgrounds setObject:@{@"colors":collection.backgroundColors ?: NSNull.null} forKey:view];
-                collection.backgroundColors = @[NSColor.clearColor];
-            } else if ([view isKindOfClass:NSScrollView.class]) {
-                NSScrollView *scroll = (NSScrollView *)view;
-                NSView *document = scroll.documentView;
-                if ([document isKindOfClass:NSTableView.class] || [document isKindOfClass:NSCollectionView.class]) {
-                    if (!saved) [state.backgrounds setObject:@{@"draws":@(scroll.drawsBackground)} forKey:view];
-                    if (![state.backgrounds objectForKey:scroll.contentView])
-                        [state.backgrounds setObject:@{@"draws":@(scroll.contentView.drawsBackground)} forKey:scroll.contentView];
-                    scroll.drawsBackground = NO;
-                    scroll.contentView.drawsBackground = NO;
+                collection.backgroundColors = @[fileBackground];
+            } else if ([view isKindOfClass:NSScrollView.class] || [view isKindOfClass:NSClipView.class]) {
+                // Exclude editors and unknown scroll documents instead of making them transparent.
+                NSScrollView *scroll = [view isKindOfClass:NSScrollView.class] ? (NSScrollView *)view : view.enclosingScrollView;
+                if (FIContainsFileView(scroll.documentView)) {
+                    // NSScrollView forwards background changes to its clip view.
+                    // Capture both before changing either, including on first enable.
+                    if (![state.backgrounds objectForKey:scroll])
+                        [state.backgrounds setObject:@{@"color":scroll.backgroundColor ?: NSNull.null,@"draws":@(scroll.drawsBackground)} forKey:scroll];
+                    NSClipView *clip=scroll.contentView;
+                    if (![state.backgrounds objectForKey:clip])
+                        [state.backgrounds setObject:@{@"color":clip.backgroundColor ?: NSNull.null,@"draws":@(clip.drawsBackground)} forKey:clip];
+                    BOOL isScroll=[view isKindOfClass:NSScrollView.class];
+                    if (isScroll) { ((NSScrollView *)view).backgroundColor=fileBackground; ((NSScrollView *)view).drawsBackground=!decorated; }
+                    else { ((NSClipView *)view).backgroundColor=fileBackground; ((NSClipView *)view).drawsBackground=!decorated; }
                 }
             }
         }
-        NSString *name = NSStringFromClass(view.class);
-        BOOL header = [name containsString:@"NSTitlebarView"] || [name containsString:@"NSToolbarView"] ||
-            [name isEqual:@"FinderiumToolbarBackdrop"];
-        BOOL sidebar = NO;
-        if ([view isKindOfClass:NSVisualEffectView.class]) {
-            NSVisualEffectMaterial material = ((NSVisualEffectView *)view).material;
-            sidebar = material == NSVisualEffectMaterialSidebar;
-            NSRect rect = [view convertRect:view.bounds toView:nil];
-            header |= (material == NSVisualEffectMaterialTitlebar || material == NSVisualEffectMaterialHeaderView) &&
-                NSMinY(rect) >= NSMaxY(window.contentLayoutRect) - 1;
-        }
-        if (header || sidebar) [targets setObject:@(sidebar) forKey:view];
         [views addObjectsFromArray:view.subviews];
     }
-    // Remove panels whose native owners disappeared or changed role.
     for (NSView *owner in state.surfaces.keyEnumerator.allObjects) {
-        if (![targets objectForKey:owner]) {
-            [[state.surfaces objectForKey:owner] removeFromSuperview];
-            [state.surfaces removeObjectForKey:owner];
-        }
+        if (![targets objectForKey:owner]) { [[state.surfaces objectForKey:owner] removeFromSuperview]; [state.surfaces removeObjectForKey:owner]; }
     }
-    CGFloat sidebarEdge = 0;
-    for (NSView *owner in targets) {
-        if (![[targets objectForKey:owner] boolValue] || owner.isHiddenOrHasHiddenAncestor) continue;
-        NSRect rect = [owner convertRect:owner.bounds toView:nil];
-        if (NSMinX(rect) <= NSMinX(window.contentLayoutRect) + 1)
-            sidebarEdge = MAX(sidebarEdge, NSMaxX(rect));
-    }
+    CGFloat toolbarBottom = NSMaxY(window.contentLayoutRect);
+    for (NSView *owner in targets) if ([[targets objectForKey:owner] isEqual:@"Toolbar"])
+        toolbarBottom = MIN(toolbarBottom, NSMinY([owner convertRect:owner.bounds toView:nil]));
     CGFloat tabBottom = NSMaxY(root.bounds);
-    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers) {
-        if ([accessory.view isKindOfClass:FinderiumTabStrip.class])
-            tabBottom = NSMinY([accessory.view convertRect:accessory.view.bounds toView:nil]);
-    }
+    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers)
+        if ([accessory.view isKindOfClass:FinderiumTabStrip.class]) tabBottom = NSMinY([accessory.view convertRect:accessory.view.bounds toView:nil]);
     for (NSView *owner in targets) {
+        NSString *role = [targets objectForKey:owner];
         FinderiumDesignSurface *surface = [state.surfaces objectForKey:owner];
         if (!surface) {
             surface = [[FinderiumDesignSurface alloc] initWithFrame:owner.bounds];
-            surface.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             [owner addSubview:surface positioned:NSWindowBelow relativeTo:nil];
             [state.surfaces setObject:surface forKey:owner];
         }
-        // Native titlebar containers may include the whole toolbar row. Give
-        // only the tab rail their full width; tools start at the sidebar edge.
         NSRect panel = owner.bounds;
-        NSString *ownerClass = NSStringFromClass(owner.class);
-        if ([ownerClass containsString:@"NSTitlebarView"]) {
-            CGFloat bottom = [owner convertPoint:NSMakePoint(0,tabBottom) fromView:nil].y;
-            if (!owner.isFlipped) {
-                CGFloat top = NSMaxY(panel);
-                panel.origin.y = MIN(top, MAX(NSMinY(panel), bottom));
-                panel.size.height = MAX(0, top - NSMinY(panel));
-            } else {
-                panel.size.height = MAX(0, MIN(NSHeight(panel), bottom - NSMinY(panel)));
-            }
-        } else if (![[targets objectForKey:owner] boolValue] && owner != window.contentView) {
-            CGFloat right = NSMaxX(panel);
-            panel.origin.x = MAX(NSMinX(panel), MIN(right,
-                [owner convertPoint:NSMakePoint(sidebarEdge,0) fromView:nil].x));
-            panel.size.width = MAX(0, right - NSMinX(panel));
+        if ([role isEqual:@"Tab strip"] || [role isEqual:@"Content"]) {
+            NSRect world = [owner convertRect:owner.bounds toView:nil];
+            CGFloat boundary = [role isEqual:@"Tab strip"] ? tabBottom : toolbarBottom;
+            if ([role isEqual:@"Tab strip"]) { CGFloat top=NSMaxY(world); world.origin.y=MIN(top,boundary); world.size.height=MAX(0,top-NSMinY(world)); }
+            else world.size.height=MAX(0,MIN(NSMaxY(world),boundary)-NSMinY(world));
+            panel = [owner convertRect:world fromView:nil];
         }
-        if (![[targets objectForKey:owner] boolValue]) {
-            CGFloat right = NSMaxX(panel);
-            panel.origin.x = MAX(NSMinX(panel), MIN(right,
-                [owner convertPoint:NSMakePoint(sidebarEdge,0) fromView:nil].x));
-            panel.size.width = MAX(0, right - NSMinX(panel));
-        }
-        surface.autoresizingMask = NSViewNotSizable;
         surface.frame = panel;
+        surface.autoresizingMask = NSViewNotSizable;
         surface.hidden = NSIsEmptyRect(panel);
-        surface.alphaValue = 1;
-        surface.sidebar = [[targets objectForKey:owner] boolValue];
-        surface.theme = theme;
-        surface.needsDisplay = YES;
+        surface.glass.hidden=!(glass && [role isEqual:@"Content"]);
+        surface.role = role;
+        surface.sidebar = [role isEqual:@"Sidebar"];
+        surface.theme = [role isEqual:@"Tab strip"] ? FIDesign(@"tabDesign") : theme;
     }
-    if (state.rim.superview != root) {
-        [state.rim removeFromSuperview];
-        state.rim.frame = root.bounds;
-        [root addSubview:state.rim positioned:NSWindowAbove relativeTo:nil];
-    }
-    state.rim.hidden = !FIFlag(@"glassGlowEnabled", YES) || (window.styleMask & NSWindowStyleMaskFullScreen);
-    state.rim.theme = theme;
-    state.rim.needsDisplay = YES;
 }
 
 #pragma mark - Tab strip
@@ -568,19 +430,22 @@ static void FIApplyWindowDesign(NSWindow *window) {
 @end
 @implementation FinderiumToolbarBackdrop
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-    NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:[NSColor.blackColor colorWithAlphaComponent:0.03]
-        endingColor:[NSColor.whiteColor colorWithAlphaComponent:0.08]];
-    [sheen drawInRect:self.bounds angle:90];
-    [[NSColor.separatorColor colorWithAlphaComponent:0.65] setStroke];
-    NSBezierPath *line = [NSBezierPath bezierPath];
-    [line moveToPoint:NSMakePoint(0,0.5)];
-    [line lineToPoint:NSMakePoint(NSWidth(self.bounds),0.5)];
-    line.lineWidth = 0.5;
-    [line stroke];
+    [FIChromeColor(self.window) setFill];
+    NSRectFill(self.bounds);
 }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
+@end
+
+@interface FinderiumTrafficBackdrop : NSView
+@end
+@implementation FinderiumTrafficBackdrop
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (void)drawRect:(NSRect)dirtyRect {
+    [FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip") setFill];
+    NSRectFill(self.bounds);
+}
 @end
 
 /// Keep the original window configuration so disabling tabs restores Finder.
@@ -588,11 +453,10 @@ static void FIApplyWindowDesign(NSWindow *window) {
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) NSTitlebarAccessoryViewController *accessory;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
+@property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
 @property (nonatomic) NSWindowToolbarStyle originalToolbarStyle;
 @property (nonatomic) NSWindowTitleVisibility originalTitleVisibility;
 @property (nonatomic) NSTitlebarSeparatorStyle originalSeparatorStyle;
-@property (nonatomic) CGFloat originalHeaderHeight;
-@property (nonatomic, strong) NSMapTable<NSView *, NSDictionary *> *sidebarSafeAreas;
 @property (nonatomic, strong) NSMapTable<NSSplitViewItem *, NSNumber *> *sidebarLayouts;
 @property (nonatomic, strong) NSMapTable<NSButton *, NSNumber *> *windowButtonX;
 @property (nonatomic) BOOL attached;
@@ -601,36 +465,6 @@ static void FIApplyWindowDesign(NSWindow *window) {
 @end
 @implementation FinderiumWindowChrome
 @end
-
-// Preserve the native sidebar's content position when the *window header*
-// grows. Subtract only the extra inherited safe area, never move its views.
-static void FIUpdateSidebarSpacing(NSWindow *window, FinderiumWindowChrome *chrome, BOOL captureNative) {
-    CGFloat headerHeight = NSHeight(window.contentView.superview.bounds) - NSMaxY(window.contentLayoutRect);
-    CGFloat extraHeader = captureNative ? 0 : MAX(0, headerHeight - chrome.originalHeaderHeight);
-    for (NSView *sidebar in FISidebarRoots(window)) {
-        NSEdgeInsets insets = sidebar.additionalSafeAreaInsets;
-        CGFloat inherited = sidebar.safeAreaInsets.top - insets.top;
-        NSDictionary *saved = [chrome.sidebarSafeAreas objectForKey:sidebar];
-        if (!saved) {
-            CGFloat nativeInherited = captureNative ? inherited : MAX(0, inherited - extraHeader);
-            if (!captureNative) {
-                for (NSDictionary *known in chrome.sidebarSafeAreas.objectEnumerator)
-                    nativeInherited = MIN(nativeInherited, [known[@"inheritedTop"] doubleValue]);
-            }
-            saved = @{@"insets":[NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)],
-                @"inheritedTop":@(nativeInherited)};
-            [chrome.sidebarSafeAreas setObject:saved forKey:sidebar];
-        }
-        if (captureNative) continue;
-        NSEdgeInsets original;
-        [saved[@"insets"] getValue:&original size:sizeof(original)];
-        CGFloat additional = MAX(0, inherited - [saved[@"inheritedTop"] doubleValue]);
-
-        insets.top = original.top - additional;
-        if (fabs(sidebar.additionalSafeAreaInsets.top - insets.top) > .01)
-            sidebar.additionalSafeAreaInsets = insets;
-    }
-}
 
 static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
     static NSMapTable *windows;
@@ -931,7 +765,7 @@ static void FIRestoreNativeAccessories(FinderiumWindowChrome *chrome) {
 void FIAttachTabStrip(NSWindow *window) {
     if (!FIIsFolderWindow(window)) return;
     FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
-    if (chrome.updating) return;
+    if (chrome.updating || chrome.strip.reordering) return;
     if ([FinderiumDualMode isBorrowedWindow:window]) { FIApplyWindowDesign(window); return; }
     NSRect originalFrame = window.frame;
     if (!FIFlag(@"tabsEnabled", YES)) {
@@ -945,15 +779,11 @@ void FIAttachTabStrip(NSWindow *window) {
         window.titleVisibility = chrome.originalTitleVisibility;
         window.titlebarSeparatorStyle = chrome.originalSeparatorStyle;
         [chrome.sidebarLayouts removeAllObjects];
-        for (NSView *sidebar in chrome.sidebarSafeAreas) {
-            NSEdgeInsets original;
-            [[[chrome.sidebarSafeAreas objectForKey:sidebar] objectForKey:@"insets"] getValue:&original size:sizeof(original)];
-            sidebar.additionalSafeAreaInsets = original;
-        }
-        [chrome.sidebarSafeAreas removeAllObjects];
         chrome.attached = NO;
         [chrome.toolbarBackdrop removeFromSuperview];
         chrome.toolbarBackdrop = nil;
+        [chrome.trafficBackdrop removeFromSuperview];
+        chrome.trafficBackdrop=nil;
         FIRestoreNativeAccessories(chrome);
         if (!NSEqualRects(window.frame, originalFrame)) [window setFrame:originalFrame display:NO];
         chrome.updating = NO;
@@ -963,7 +793,6 @@ void FIAttachTabStrip(NSWindow *window) {
         chrome = [FinderiumWindowChrome new];
         chrome.nativeAccessories = [NSMapTable weakToStrongObjectsMapTable];
         chrome.sidebarLayouts = [NSMapTable weakToStrongObjectsMapTable];
-        chrome.sidebarSafeAreas = [NSMapTable weakToStrongObjectsMapTable];
         chrome.windowButtonX = [NSMapTable weakToStrongObjectsMapTable];
         for (NSNumber *type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
             NSButton *button = [window standardWindowButton:type.integerValue];
@@ -982,8 +811,6 @@ void FIAttachTabStrip(NSWindow *window) {
     chrome.updating = YES;
     if (!chrome.attached) {
         [window.contentView.superview layoutSubtreeIfNeeded];
-        chrome.originalHeaderHeight = NSHeight(window.contentView.superview.bounds) - NSMaxY(window.contentLayoutRect);
-        FIUpdateSidebarSpacing(window, chrome, YES);
         chrome.originalToolbarStyle = window.toolbarStyle;
         chrome.originalTitleVisibility = window.titleVisibility;
         chrome.originalSeparatorStyle = window.titlebarSeparatorStyle;
@@ -1034,17 +861,17 @@ void FIAttachTabStrip(NSWindow *window) {
         [controllers addObjectsFromArray:controller.childViewControllers];
     }
     NSSplitView *sidebarSplit = nil;
-    CGFloat sidebarEdge = 0;
     CGFloat leading = 12.0;
     for (NSNumber *type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:type.integerValue];
         if (!button || button.isHiddenOrHasHiddenAncestor) continue;
         NSRect rect = [button convertRect:button.bounds toView:nil];
-        leading = MAX(leading, NSMaxX(rect) + 14.0);
+        NSNumber *originalX=[chrome.windowButtonX objectForKey:button];
+        CGFloat right=originalX ? originalX.doubleValue+NSWidth(rect) : NSMaxX(rect);
+        leading = MAX(leading, right + 14.0);
     }
-    // Keep every tab, including its left shoulder, over the file area rather
-    // than over the sidebar. Measure in window coordinates so resizing the
-    // sidebar or hiding it does not depend on a fixed pixel offset.
+    // Track the native divider for toolbar navigation. The tab rail has its
+    // own fixed leading edge after the traffic lights.
     for (NSSplitViewItem *item in chrome.sidebarLayouts) {
         NSView *sidebar = item.viewController.view;
         if (item.isCollapsed || sidebar.window != window || sidebar.isHiddenOrHasHiddenAncestor) continue;
@@ -1052,8 +879,6 @@ void FIAttachTabStrip(NSWindow *window) {
         if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0) continue;
         // A sidebar in the right half of Dual Mode must not shift the whole row.
         if (NSMinX(rect) > NSMinX(window.contentLayoutRect) + 1.0) continue;
-        leading = MAX(leading, NSMaxX(rect));
-        sidebarEdge = MAX(sidebarEdge, NSMaxX(rect));
         for (NSView *ancestor = sidebar.superview; ancestor; ancestor = ancestor.superview) {
             if ([ancestor isKindOfClass:NSSplitView.class]) { sidebarSplit = (NSSplitView *)ancestor; break; }
         }
@@ -1080,6 +905,19 @@ void FIAttachTabStrip(NSWindow *window) {
         NSPoint local = [button.superview convertPoint:position fromView:nil];
         if (!NSEqualPoints(button.frame.origin, local)) button.frameOrigin = local;
     }
+    NSButton *close=[window standardWindowButton:NSWindowCloseButton];
+    NSView *buttonParent=close.superview;
+    if (buttonParent) {
+        if (!chrome.trafficBackdrop) chrome.trafficBackdrop=[[FinderiumTrafficBackdrop alloc] initWithFrame:NSZeroRect];
+        NSView *firstButton=close;
+        for (NSView *child in buttonParent.subviews)
+            if ([chrome.windowButtonX objectForKey:(id)child]) { firstButton=child; break; }
+        if (chrome.trafficBackdrop.superview!=buttonParent)
+            [buttonParent addSubview:chrome.trafficBackdrop positioned:NSWindowBelow relativeTo:firstButton];
+        NSRect traffic=NSMakeRect(0,NSMinY(tabFrame),NSMinX(tabFrame),NSHeight(tabFrame)+2);
+        chrome.trafficBackdrop.frame=[buttonParent convertRect:traffic fromView:nil];
+        chrome.trafficBackdrop.needsDisplay=YES;
+    }
     NSMutableArray<NSView *> *headerViews = [NSMutableArray arrayWithObject:window.contentView.superview];
     while (headerViews.count) {
         NSView *view = headerViews.lastObject;
@@ -1098,7 +936,7 @@ void FIAttachTabStrip(NSWindow *window) {
                 [view addSubview:chrome.toolbarBackdrop positioned:NSWindowBelow relativeTo:nil];
             NSRect panel = view.bounds;
             CGFloat right = NSMaxX(panel);
-            CGFloat left = [view convertPoint:NSMakePoint(sidebarEdge,0) fromView:nil].x;
+            CGFloat left = NSMinX(panel);
             panel.origin.x = MAX(NSMinX(panel), MIN(right,left));
             panel.size.width = MAX(0,right - NSMinX(panel));
             chrome.toolbarBackdrop.frame = panel;
@@ -1107,7 +945,6 @@ void FIAttachTabStrip(NSWindow *window) {
         }
         [headerViews addObjectsFromArray:view.subviews];
     }
-    FIUpdateSidebarSpacing(window, chrome, NO);
     FIApplyWindowDesign(window);
     [chrome.strip refresh];
     chrome.updating = NO;
@@ -1263,7 +1100,7 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 
 static void FIWriteServiceStatus(void) {
     NSWindow *window = FIActiveFolderWindow();
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.19 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.22 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
         getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(),
         (unsigned long)(window ? FITabWindows(window).count : 0),
         window ? [FinderiumDualMode isDualForWindow:window] : NO,

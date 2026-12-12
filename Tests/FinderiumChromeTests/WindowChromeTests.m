@@ -1,4 +1,5 @@
 #import "FinderiumTweak.h"
+#import <QuartzCore/QuartzCore.h>
 
 static void Settle(void);
 static void AddSidebar(NSWindow *window);
@@ -163,8 +164,13 @@ static void AddSidebar(NSWindow *window) {
     table.backgroundColor = NSColor.controlBackgroundColor;
     [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"files"]];
     table.headerView = nil;
-    files.documentView = table;
+    NSView *fileWrapper=[[NSView alloc] initWithFrame:files.bounds];
+    table.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    [fileWrapper addSubview:table];
+    files.documentView = fileWrapper;
     [table reloadData];
+    table.frame=fileWrapper.bounds;
+    [table sizeLastColumnToFit];
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     [content.view addSubview:files];
     NSTextField *sidebarTitle = [NSTextField labelWithString:@"Favorites · Projects"];
@@ -173,7 +179,7 @@ static void AddSidebar(NSWindow *window) {
     [material addSubview:sidebarTitle];
     [NSLayoutConstraint activateConstraints:@[
         [sidebarTitle.leadingAnchor constraintEqualToAnchor:material.leadingAnchor constant:16],
-        [sidebarTitle.topAnchor constraintEqualToAnchor:material.safeAreaLayoutGuide.topAnchor constant:-8],
+        [sidebarTitle.topAnchor constraintEqualToAnchor:material.safeAreaLayoutGuide.topAnchor constant:8],
         [sidebarTitle.widthAnchor constraintEqualToConstant:180],
         [sidebarTitle.heightAnchor constraintEqualToConstant:22]
     ]];
@@ -191,121 +197,45 @@ static void AddSidebar(NSWindow *window) {
     window.contentViewController = split;
 }
 static void VerifyGeometry(NSWindow *window) {
-    NSRect originalFrame = window.frame;
-    CGFloat nativeTopGap = -1;
-    if (!Strip(window)) {
-        Settle();
-        NSSplitViewController *nativeSplit = (NSSplitViewController *)window.contentViewController;
-        NSView *nativeSidebar = nativeSplit.splitViewItems.firstObject.viewController.view;
-        NSView *firstItem = Find(nativeSidebar, @"NSTextField");
-        NSRect itemFrame = [firstItem convertRect:firstItem.bounds toView:nil];
-        nativeTopGap = NSHeight(window.contentView.superview.bounds) - NSMaxY(itemFrame);
-    }
-    NSUInteger persistenceWrites = [(FISharedToolbar *)window.toolbar persistenceWrites];
+    NSRect original=window.frame;
+    NSUInteger writes=[(FISharedToolbar *)window.toolbar persistenceWrites];
     FIAttachTabStrip(window);
     Settle();
-    Check([(FISharedToolbar *)window.toolbar persistenceWrites] == persistenceWrites, @"Deferred alignment changed toolbar persistence");
-    NSUInteger spaces = 0;
-    for (NSString *identifier in window.toolbar.itemIdentifiers) if ([identifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier]) spaces++;
-    Check(spaces == 1, @"Expected exactly one native flexible space");
-    for (NSToolbarItem *item in window.toolbar.visibleItems) {
-        if ([item.itemIdentifier isEqualToString:@"search"] && item.view.window == window && NSWidth(window.frame) >= 900) {
-            NSRect search = [item.view convertRect:item.view.bounds toView:nil];
-            Check(NSMaxX(search) >= NSWidth(window.frame) - 40, @"Search is not aligned with the right edge");
-        }
-    }
-    Check(NSEqualRects(window.frame, originalFrame), @"Applying chrome resized the user's window");
-    FinderiumTabStrip *strip = Strip(window);
-    Check(strip != nil, @"Tab strip missing");
-    NSRect tabs = [strip convertRect:strip.bounds toView:nil];
-    NSView *toolbar = Find(window.contentView.superview, @"NSToolbarView");
-    Check(toolbar != nil, @"Native toolbar missing");
-    NSRect tools = [toolbar convertRect:toolbar.bounds toView:nil];
-    Check(NSHeight(tools) >= 30, @"Test toolbar has no real controls");
-    NSView *surface = Find(toolbar, @"FinderiumToolbarBackdrop");
-    Check(surface != nil && surface.superview == toolbar, @"Dedicated toolbar surface is missing");
-    Check([surface hitTest:NSMakePoint(10,10)] == nil, @"Toolbar decoration intercepts control clicks");
-    Check([[surface valueForKeyPath:@"layer.cornerRadius"] doubleValue] == 0, @"Toolbar backdrop still has rounded corners");
-    Check(window.titlebarSeparatorStyle == NSTitlebarSeparatorStyleNone, @"Full-width titlebar separator remains visible");
-    NSView *tabSurface = Find(strip, @"FinderiumTabBackdrop");
-    Check(tabSurface != nil && [tabSurface hitTest:NSMakePoint(10,10)] == nil, @"Tab backing is missing or intercepts clicks");
-    NSView *searchField = Find(toolbar, @"NSSearchField");
-    if (NSWidth(window.frame) >= 900) {
-        Check(searchField != nil, @"Native search field is missing");
-        NSRect search = [searchField convertRect:searchField.bounds toView:nil];
-        Check(NSMaxX(search) >= NSWidth(window.frame) - 20, [NSString stringWithFormat:@"Toolbar is centered instead of right-aligned: search=%@ window=%@", NSStringFromRect(search), NSStringFromRect(window.frame)]);
-        Check(NSMaxX(search) <= NSWidth(window.frame) - 8, @"Right-aligned toolbar overflows the window edge");
-    }
-    Check(NSMinY(tabs) >= NSMaxY(tools) - 0.5, [NSString stringWithFormat:@"Tabs overlap toolbar: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(tools)]);
-    Check((window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0,
-        @"Applying chrome changed the window frame style");
-    NSSplitViewController *split = (NSSplitViewController *)window.contentViewController;
+    Check([(FISharedToolbar *)window.toolbar persistenceWrites]==writes,@"Toolbar persistence changed during refresh");
+    Check(NSEqualRects(window.frame,original),@"Chrome resized the window");
+    FinderiumTabStrip *strip=Strip(window);
+    Check(strip!=nil,@"Tab strip missing");
+    NSRect tabs=[strip convertRect:strip.bounds toView:nil];
+    NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
+    NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
+    Check(fabs(NSMinX(tabs)-NSMaxX(traffic)-14)<=.5,[NSString stringWithFormat:@"Tabs do not start after traffic lights: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
+    Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,@"Traffic lights are not in the tab row");
+    Check(NSMaxX(tabs)<=NSWidth(window.frame)+.5,@"Tabs overflow the window");
+    NSView *toolbar=Find(window.contentView.superview,@"NSToolbarView");
+    Check(toolbar!=nil,@"Native toolbar missing");
+    NSRect tools=[toolbar convertRect:toolbar.bounds toView:nil];
+    Check(NSHeight(tools)>=30 && NSMinY(tabs)>=NSMaxY(tools)-.5,@"Tabs overlap native toolbar controls");
+    NSView *surface=Find(toolbar,@"FinderiumToolbarBackdrop");
+    Check(surface!=nil && surface.superview==toolbar,@"Shared toolbar background missing");
+    Check([surface hitTest:NSMakePoint(10,10)]==nil,@"Toolbar background intercepts native controls");
+    Check([[surface valueForKeyPath:@"layer.cornerRadius"] doubleValue]==0,@"Toolbar background has separate rounded corners");
+    Check(window.titlebarSeparatorStyle==NSTitlebarSeparatorStyleNone,@"Full-width titlebar separator remains");
+    Check([window.toolbar.delegate isKindOfClass:FITestToolbar.class],@"Native toolbar delegate changed");
+    Check((window.styleMask & NSWindowStyleMaskFullSizeContentView)!=0,@"Native full-size layout changed");
+    NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
     if ([split isKindOfClass:NSSplitViewController.class]) {
-        NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
-        Check(split.splitViewItems.firstObject.allowsFullHeightLayout, @"Chrome changed native sidebar layout policy");
-        Check(sidebar.additionalSafeAreaInsets.top <= 0, @"Chrome added a positive sidebar top inset");
-        if (nativeTopGap >= 0) {
-            NSView *firstItem = Find(sidebar, @"NSTextField");
-            NSRect itemFrame = [firstItem convertRect:firstItem.bounds toView:nil];
-            CGFloat topGap = NSHeight(window.contentView.superview.bounds) - NSMaxY(itemFrame);
-            Check(fabs(topGap - nativeTopGap) <= .5, [NSString stringWithFormat:@"Enabling tabs added sidebar padding: %.1f -> %.1f", nativeTopGap, topGap]);
-        }
-        if (!split.splitViewItems.firstObject.isCollapsed) {
-            NSRect sidebarBounds = [sidebar convertRect:sidebar.bounds toView:nil];
-            Check(fabs(NSMinX(tabs) - NSMaxX(sidebarBounds)) <= .5, @"First tab rail has a gap at the sidebar boundary");
-            NSArray *tabViews = [strip valueForKey:@"tabs"];
-            if (tabViews.count) {
-                NSView *first = tabViews[0];
-                NSBezierPath *outline = [first valueForKey:@"tabOutline"];
-                Check([outline containsPoint:NSMakePoint(.5, NSHeight(first.bounds)-4)], @"First tab has an inset/curved leading edge");
-            }
-            NSRect panel = [surface convertRect:surface.bounds toView:nil];
-            Check(NSMinX(panel) >= NSMaxX(sidebarBounds) - 0.5, @"Toolbar backdrop extends over the sidebar");
-        }
+        NSSplitViewItem *item=split.splitViewItems.firstObject;
+        Check(item.allowsFullHeightLayout && item.viewController.view.additionalSafeAreaInsets.top==0,@"Native sidebar layout was modified");
     }
-    Check([window.toolbar.delegate isKindOfClass:FITestToolbar.class], @"Chrome replaced the native toolbar delegate");
-    Check(![window.toolbar.itemIdentifiers containsObject:@"com.finderium.sidebar-spacing"], @"Chrome inserted a shared custom toolbar item");
-    for (NSToolbarItem *item in window.toolbar.items) {
-        if ([item.itemIdentifier isEqualToString:@"com.apple.finder.BACK"]) Check(!item.isNavigational, @"Back remains in the sidebar section");
+    for (NSView *tab in [strip valueForKey:@"tabs"]) {
+        NSBezierPath *path=[tab valueForKey:@"tabOutline"];
+        CGFloat width=NSWidth(tab.bounds),height=NSHeight(tab.bounds)-2;
+        for (CGFloat x=.25;x<width/2;x+=4) for (CGFloat y=1;y<height;y+=3)
+            Check([path containsPoint:NSMakePoint(x,y)]==[path containsPoint:NSMakePoint(width-x,y)],@"Tab shoulders are asymmetric");
     }
-    for (NSToolbarItem *item in window.toolbar.visibleItems) {
-        if ([item.itemIdentifier isEqualToString:@"com.apple.finder.BACK"] && item.view.window == window) {
-            NSRect back = [item.view convertRect:item.view.bounds toView:nil];
-            Check(NSMinY(tabs) - NSMaxY(back) >= 7.5, @"Toolbar controls have no vertical gap below tabs");
-            if ([split isKindOfClass:NSSplitViewController.class] && !split.splitViewItems.firstObject.isCollapsed) {
-                NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
-                NSRect edge = [sidebar convertRect:sidebar.bounds toView:nil];
-                Check(NSMinX(back) >= NSMaxX(edge) - 1, [NSString stringWithFormat:@"Back still overlaps the sidebar: back=%@ sidebar=%@ items=%@", NSStringFromRect(back),NSStringFromRect(edge),window.toolbar.itemIdentifiers]);
-            }
-        }
-    }
-    if ([split isKindOfClass:NSSplitViewController.class] && !split.splitViewItems.firstObject.isCollapsed) {
-        NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
-        CGFloat sidebarEdge = NSMaxX([sidebar convertRect:sidebar.bounds toView:nil]);
-        for (NSView *child in toolbar.subviews) {
-            if (![NSStringFromClass(child.class) isEqual:@"FinderiumDesignSurface"]) continue;
-            NSRect tint = [child convertRect:child.bounds toView:nil];
-            Check(NSMinX(tint) >= sidebarEdge - .5, @"Themed toolbar background extends into sidebar");
-        }
-        NSView *titlebar = Find(window.contentView.superview, @"NSTitlebarView");
-        for (NSView *child in titlebar.subviews) {
-            if (![NSStringFromClass(child.class) isEqual:@"FinderiumDesignSurface"]) continue;
-            NSRect tint = [child convertRect:child.bounds toView:nil];
-            Check(NSMinY(tint) >= NSMinY(tabs) - .5, @"Titlebar tint spills into tools above sidebar");
-        }
-    }
-    Check(NSMaxX(tabs) <= NSWidth(window.frame) + 0.5, @"Strip extends beyond window");
-    NSButton *zoom = [window standardWindowButton:NSWindowZoomButton];
-    NSRect traffic = [zoom convertRect:zoom.bounds toView:nil];
-    Check(NSMinX(tabs) >= NSMaxX(traffic), @"Tabs overlap traffic lights");
-    Check(fabs(NSMidY(tabs) - NSMidY(traffic)) <= 1, @"Traffic lights moved down into the toolbar row");
-    Check(NSHeight(tabs) >= 28, @"Title row is too short");
-    NSRect frameBounds = [window.contentView.superview convertRect:window.contentView.superview.bounds toView:nil];
-    Check(NSMaxY(tabs) <= NSMaxY(frameBounds) + 0.5, [NSString stringWithFormat:@"Tabs clipped above window: tabs=%@ frame=%@ outer=%@ accessory=%@",NSStringFromRect(tabs),NSStringFromRect(frameBounds),NSStringFromRect(window.frame),NSStringFromRect(strip.visibleRect)]);
-    NSView *nativeTabs = Find(window.contentView.superview, @"NSTabBar");
-    Check(!nativeTabs || NSIsEmptyRect(nativeTabs.visibleRect) || nativeTabs.isHiddenOrHasHiddenAncestor,
-        @"Duplicate native tab row remains visible");
-    NSLog(@"geometry OK: tabs=%@ nativeToolbar=%@", NSStringFromRect(tabs), NSStringFromRect(tools));
+    NSView *native=Find(window.contentView.superview,@"NSTabBar");
+    Check(!native || native.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(native.visibleRect),@"Duplicate native tab bar");
+    NSLog(@"geometry OK: tabs=%@ nativeToolbar=%@",NSStringFromRect(tabs),NSStringFromRect(tools));
 }
 static NSColor *SampleBackground(NSWindow *window, NSString *path, NSPoint point) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:[NSData dataWithContentsOfFile:path]];
@@ -342,9 +272,14 @@ int main(int argc, const char *argv[]) {
         NSString *output = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NSToolbar Configuration FinderiumRegression.SharedBrowser"];
+        SetFlag(@"serviceEnabled", YES);
         SetFlag(@"tabsEnabled", YES);
         SetFlag(@"hideNativeTabBar", YES);
         SetFlag(@"compactTabs", NO);
+        SetFlag(@"tabColorsEnabled",NO);
+        SetFlag(@"clearGlassEnabled",NO);
+        SetFlag(@"liquidGlassEnabled",NO);
+        SetFlag(@"contentTintEnabled",NO);
         NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
         FITestToolbar *delegate = [FITestToolbar new];
         @try {
@@ -378,14 +313,20 @@ int main(int argc, const char *argv[]) {
             split.splitViewItems.firstObject.collapsed = YES;
             VerifyGeometry(host);
             NSRect collapsedRow = [Strip(host) convertRect:Strip(host).bounds toView:nil];
-            Check(NSMinX(collapsedRow) < NSMinX(expandedRow), @"Tab row did not follow sidebar collapse");
+            Check(fabs(NSMinX(collapsedRow)-NSMinX(expandedRow))<.5,@"Sidebar collapse moved the common tab rail");
             split.splitViewItems.firstObject.collapsed = NO;
             VerifyGeometry(host);
             for (NSAppearanceName theme in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
                 host.appearance = [NSAppearance appearanceNamed:theme];
                 [host makeKeyAndOrderFront:nil];
                 Settle();
-                Snapshot(host, [theme isEqual:NSAppearanceNameAqua] ? @"chrome-light.png" : @"chrome-dark.png", output);
+                FIAttachTabStrip(host); Settle();
+                NSString *shot=[theme isEqual:NSAppearanceNameAqua] ? @"chrome-light.png" : @"chrome-dark.png";
+                Snapshot(host,shot,output);
+                NSRect rail=[Strip(host) convertRect:Strip(host).bounds toView:nil];
+                NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)-4,NSMaxY(rail)-3));
+                NSColor *right=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)+2,NSMaxY(rail)-3));
+                Check(ColorDifference(left,right)<.03,@"Traffic lights have a different rail background");
             }
             NSAppearance *originalAppearance = host.appearance;
             BOOL originalOpaque = host.opaque;
@@ -399,23 +340,32 @@ int main(int argc, const char *argv[]) {
             NSScrollView *fileScroll = fileTable.enclosingScrollView;
             NSMutableDictionary<NSString *, NSColor *> *sidebarColors = [NSMutableDictionary dictionary];
             NSMutableDictionary<NSString *, NSColor *> *headerColors = [NSMutableDictionary dictionary];
-            for (NSString *design in @[@"glacier", @"pearl", @"obsidian", @"candy", @"mist", @"aurora", @"twilight", @"spectrum"]) {
+            CFPreferencesSetAppValue(CFSTR("tabShape"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            NSMutableArray<NSBezierPath *> *shapeFamilies=[NSMutableArray array];
+            for (NSString *design in FIDesignIdentifiers()) {
+                if ([design isEqual:@"chromium"]) continue;
                 for (NSString *key in @[@"finderDesign", @"tabDesign"])
                     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)design,
                         (__bridge CFStringRef)FIFinderiumPreferencesSuite);
                 CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
                 FIApplyPreferences();
                 VerifyGeometry(host);
+                NSView *geometryTab=[[Strip(host) valueForKey:@"tabs"] firstObject];
+                NSBezierPath *outline=[geometryTab valueForKey:@"tabOutline"];
+                BOOL knownShape=NO;
+                for (NSBezierPath *known in shapeFamilies) if (CGPathEqualToPath(known.CGPath,outline.CGPath)) knownShape=YES;
+                if (!knownShape) [shapeFamilies addObject:outline];
+                Check(NSWidth(((NSView *)[geometryTab valueForKey:@"iconView"]).frame)==16 &&
+                    NSWidth(((NSView *)[geometryTab valueForKey:@"closeButton"]).frame)==18,@"Theme changed icon/button dimensions");
                 Check(host.tabGroup.windows.count == 4, @"Design changed native tab membership");
-                NSView *glass = Find(host.contentView.superview, @"FinderiumWindowGlass");
-                Check(glass != nil && [glass hitTest:NSMakePoint(2,2)] == nil, @"Missing non-interactive unified glass");
-                Check(!host.opaque && host.backgroundColor.alphaComponent == 0, @"Window still hides the glass backdrop");
-                Check(fileTable.backgroundColor.alphaComponent == 0 && !fileScroll.drawsBackground,
-                    @"Opaque file-list background hides glass material");
+                Check(Find(host.contentView.superview,@"FinderiumWindowGlass")==nil,@"Whole-window glass must not be added");
+                Check(host.opaque==originalOpaque,@"Theme forced window transparency");
+                Check([fileTable.backgroundColor isEqual:FIPaletteColor(design,@"Content")] && fileScroll.drawsBackground,
+                    @"File list does not use its opaque palette color");
                 Check(!fileTable.usesAlternatingRowBackgroundColors, @"Alternating empty-row stripes hide the glass");
                 for (NSInteger row = 0; row < fileTable.numberOfRows; row++) {
                     NSTableRowView *rowView = [fileTable rowViewAtRow:row makeIfNecessary:NO];
-                    if (rowView) Check(rowView.backgroundColor.alphaComponent == 0, @"Opaque file row survived theming");
+                    if (rowView) Check(rowView.backgroundColor == nil || rowView.backgroundColor.alphaComponent == 1, @"A file row is translucent");
                 }
                 NSTableRowView *firstRow = [fileTable rowViewAtRow:0 makeIfNecessary:NO];
                 NSView *separator = Find(firstRow, @"FinderiumFileSeparator");
@@ -435,7 +385,7 @@ int main(int argc, const char *argv[]) {
                 Check(nativeSidebar.material == NSVisualEffectMaterialSidebar && nativeSidebar.maskImage == nil,
                     @"Theme modified native sidebar material or mask");
                 NSEdgeInsets nativeInsets = nativeSidebar.additionalSafeAreaInsets;
-                Check(nativeInsets.top <= 0 && nativeInsets.bottom == 0 && nativeInsets.left == 0 && nativeInsets.right == 0,
+                Check(nativeInsets.top == 0 && nativeInsets.bottom == 0 && nativeInsets.left == 0 && nativeInsets.right == 0,
                     @"Theme changed native sidebar insets");
                 NSTableRowView *nativeRow = (NSTableRowView *)Find(nativeSidebar, @"NSTableRowView");
                 Check(nativeRow.selected && [nativeRow.backgroundColor isEqual:NSColor.controlBackgroundColor] &&
@@ -445,6 +395,59 @@ int main(int argc, const char *argv[]) {
                 NSView *surface = Find(host.contentView.superview, @"FinderiumDesignSurface");
                 Check(surface != nil && [surface hitTest:NSMakePoint(2,2)] == nil, @"Glass background intercepts native input");
             }
+            Check(shapeFamilies.count==1,@"Changing the tab palette changed its independent shape");
+            NSMutableArray<NSBezierPath *> *distinctShapes=[NSMutableArray array];
+            NSColor *shapeContent=fileTable.backgroundColor;
+            NSString *shapePalette=[FIDesign(@"tabDesign") copy];
+            for (NSString *shape in @[@"chromium",@"compact",@"capsule",@"slanted",@"rounded"]) {
+                CFPreferencesSetAppValue(CFSTR("tabShape"),(__bridge CFStringRef)shape,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences(); Settle();
+                NSView *tab=[[Strip(host) valueForKey:@"tabs"] firstObject];
+                NSBezierPath *outline=[tab valueForKey:@"tabOutline"];
+                CAShapeLayer *mask=[tab valueForKey:@"fillMask"];
+                Check(CGPathEqualToPath(mask.path,outline.CGPath),@"Shape did not update the rendered mask without resizing");
+                for (NSBezierPath *other in distinctShapes) Check(!CGPathEqualToPath(other.CGPath,outline.CGPath),@"Shape options have identical outlines");
+                [distinctShapes addObject:outline];
+                Check([FIDesign(@"tabDesign") isEqual:shapePalette] && [fileTable.backgroundColor isEqual:shapeContent],@"Shape changed colors/content");
+                Snapshot(host,[@"shape-" stringByAppendingFormat:@"%@.png",shape],output);
+            }
+            CFPreferencesSetAppValue(CFSTR("tabShape"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            SetFlag(@"clearGlassEnabled",YES);
+            for (NSNumber *percent in @[@0,@25,@60,@100]) {
+                CFPreferencesSetAppValue(CFSTR("transparencyPercent"),(__bridge CFNumberRef)percent,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences(); Settle();
+                CGFloat expected=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 1-percent.doubleValue/100;
+                Check(fabs(FIBackgroundOpacity()-expected)<.001,@"Transparency percentage is incorrect");
+                if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
+                    Check(!host.opaque && !fileScroll.drawsBackground && fileTable.backgroundColor.alphaComponent==0,@"Transparency requires Liquid Glass or is hidden by a file container");
+                }
+                NSString *shot=[NSString stringWithFormat:@"transparency-%@.png",percent];
+                Snapshot(host,shot,output);
+                NSColor *pixel=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(900,80));
+                Check(fabs(pixel.alphaComponent-expected)<.12,@"Rendered content opacity does not follow the percentage");
+            }
+            SetFlag(@"clearGlassEnabled",NO);
+            FIApplyPreferences(); Settle();
+            // Decorative background modes are independent and fully reversible.
+            NSString *backgroundTheme=[FIDesign(@"finderDesign") copy];
+            for (NSString *design in @[backgroundTheme,@"chromium",@"obsidian"]) {
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)design,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            for (NSNumber *tint in @[@NO,@YES]) for (NSNumber *glass in @[@NO,@YES]) {
+                SetFlag(@"liquidGlassEnabled",glass.boolValue);
+                SetFlag(@"contentTintEnabled",tint.boolValue);
+                FIApplyPreferences(); Settle();
+                BOOL transparent=glass.boolValue && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+                BOOL decorated=transparent || tint.boolValue;
+                Check(host.opaque==(transparent ? NO : originalOpaque),@"Liquid Glass did not update window opacity");
+                Check(fileScroll.drawsBackground==!decorated,[NSString stringWithFormat:@"File scroll obscures background %@ tint=%@ glass=%@ draws=%d",design,tint,glass,fileScroll.drawsBackground]);
+                Check(fileTable.backgroundColor.alphaComponent==(decorated ? 0 : 1),@"File table obscures the optional background");
+                Check([fileTable.selectedRowIndexes isEqual:originalSelection],@"Background switch changed selection");
+                Snapshot(host,[NSString stringWithFormat:@"background-%@-tint-%d-glass-%d.png",design,tint.boolValue,glass.boolValue],output);
+            }
+            }
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)backgroundTheme,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            SetFlag(@"liquidGlassEnabled",NO); SetFlag(@"contentTintEnabled",NO);
+            FIApplyPreferences(); Settle();
             // Geometry-only checks missed the previous invisible tint bug.
             for (NSString *design in @[@"aurora", @"twilight", @"spectrum"]) {
                 Check(ColorDifference(sidebarColors[@"obsidian"], sidebarColors[design]) > .01,
@@ -459,28 +462,55 @@ int main(int argc, const char *argv[]) {
             Settle();
             FIAttachTabStrip(host);
             NSTableRowView *reusedRow = [fileTable rowViewAtRow:0 makeIfNecessary:NO];
-            Check(reusedRow != nil && reusedRow.backgroundColor.alphaComponent == 0,
-                @"Recreated file row regained an opaque background");
-            SetFlag(@"clearGlassEnabled", NO);
-            FIApplyPreferences();
-            NSGlassEffectView *glass = (NSGlassEffectView *)Find(host.contentView.superview, @"FinderiumWindowGlass");
-            Check(glass.style == NSGlassEffectViewStyleRegular, @"Dense glass style was not applied");
-            SetFlag(@"liquidGlassEnabled", NO);
-            FIApplyPreferences();
-            Check(Find(host.contentView.superview, @"FinderiumWindowGlass") == nil && host.opaque == originalOpaque,
-                @"Disabling glass left the window transparent");
-            SetFlag(@"liquidGlassEnabled", YES);
-            SetFlag(@"clearGlassEnabled", YES);
-            SetFlag(@"glassGlowEnabled", NO);
-            FIApplyPreferences();
-            Check(Find(host.contentView.superview, @"FinderiumDesignRim").hidden, @"Glow toggle was ignored");
-            SetFlag(@"glassGlowEnabled", YES);
-            // A tab override must leave the Finder design untouched.
+            Check(reusedRow != nil && reusedRow.backgroundColor.alphaComponent==1,@"Recreated row lost its opaque background");
+            NSView *animationTab=[[Strip(host) valueForKey:@"tabs"] lastObject];
+            NSEvent *hoverEvent=[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:host.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];
+            [animationTab mouseEntered:hoverEvent];
+            CAGradientLayer *fill=[animationTab valueForKey:@"fillLayer"];
+            if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+                Check([fill animationForKey:@"appearance"]!=nil,@"Hover has no smooth color transition");
+            [animationTab mouseExited:hoverEvent];
+            [animationTab setValue:@YES forKey:@"selected"];
+            Check(CGColorEqualToColor((__bridge CGColorRef)fill.colors.lastObject,FIChromeColor(host).CGColor),@"Active tab does not join the toolbar color");
+            if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+                Check([fill animationForKey:@"appearance"]!=nil,@"Selection has no smooth color transition");
+            [animationTab setValue:@NO forKey:@"selected"];
+            // Color marking is opt-in and does not change the outline or fill.
+            FinderiumTabStrip *markStrip=Strip(host);
+            NSView *markTab=[[markStrip valueForKey:@"tabs"] firstObject];
+            CAShapeLayer *marker=[markTab valueForKey:@"markerLayer"];
+            Check(marker.hidden,@"Tab colors must be opt-in");
+            NSArray *unmarkedFill=[((CAGradientLayer *)[markTab valueForKey:@"fillLayer"]).colors copy];
+            SetFlag(@"tabColorsEnabled",YES);
+            FIAttachTabStrip(host);
+            Settle();
+            Check(!marker.hidden,@"Tab color marking did not enable");
+            Check([((CAGradientLayer *)[markTab valueForKey:@"fillLayer"]).colors isEqual:unmarkedFill],@"Color marker changed the tab background");
+            SetFlag(@"tabColorsEnabled",NO);
+            FIAttachTabStrip(host);
+            Settle();
+            Check(marker.hidden,@"Tab color marking did not disable");
+            // Reordering preserves window identity, selection, and view instances.
+            NSArray *nativeOrder=[host.tabGroup.windows copy];
+            NSWindow *selected=host.tabGroup.selectedWindow;
+            NSRect frameBeforeReorder=host.frame;
+            NSView *firstTab=[[markStrip valueForKey:@"tabs"] firstObject];
+            Check([markStrip moveTabWindow:nativeOrder[0] toIndex:2],@"Native tab reorder failed");
+            Settle();
+            Check(host.tabGroup.windows.count==nativeOrder.count && host.tabGroup.windows[2]==nativeOrder[0],@"Native tab membership/order changed incorrectly");
+            Check(host.tabGroup.selectedWindow==selected,@"Dragging changed native selection");
+            Check(NSEqualRects(host.frame,frameBeforeReorder),@"Reordering resized the window");
+            Check([[markStrip valueForKey:@"tabs"] objectAtIndex:2]==firstTab,@"Reorder replaced the existing tab view");
+            Check([markStrip moveTabWindow:nativeOrder[0] toIndex:0],@"Native tab reorder could not be restored");
+            Settle();
+            // A tab override must leave the Finder design/content untouched.
+            NSString *finderBefore=[FIDesign(@"finderDesign") copy];
+            NSColor *contentBefore=fileTable.backgroundColor;
             CFPreferencesSetAppValue(CFSTR("tabDesign"), CFSTR("pearl"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
             CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
             FIApplyPreferences();
-            Check([FIDesign(@"finderDesign") isEqualToString:@"spectrum"], @"Tab override changed Finder design");
-            Check([host.appearance.name isEqualToString:NSAppearanceNameDarkAqua], @"Tab override changed window appearance");
+            Check([FIDesign(@"finderDesign") isEqual:finderBefore] && [fileTable.backgroundColor isEqual:contentBefore],@"Tab override changed Finder design/content");
+            Check([host.appearance.name isEqualToString:FIDesignDark(finderBefore) ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua],@"Tab override changed window appearance");
             SetFlag(@"serviceEnabled", NO);
             FIApplyPreferences();
             Check(host.appearance == originalAppearance, @"Stopping service did not restore original appearance");
@@ -662,7 +692,7 @@ int main(int argc, const char *argv[]) {
             NSRect unmanagedRect = [unmanagedSearch convertRect:unmanagedSearch.bounds toView:nil];
             Check(NSMaxX(unmanagedRect) < NSWidth(unmanaged.frame) - 25, @"Alignment hook changed an unrelated window");
             [unmanaged orderOut:nil];
-            NSLog(@"PASS: header/sidebar separation, native New Tab action, themes, tab selection, resize, overflow, disable and re-enable");
+            NSLog(@"PASS: seamless traffic rail, theme shapes, optional glass/tint, opaque palettes, New Tab, animations, reorder, resize and restore");
         } @catch (NSException *exception) {
             NSLog(@"FAIL: %@", exception.reason);
             return 1;

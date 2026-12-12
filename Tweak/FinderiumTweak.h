@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import "FinderiumPalettes.generated.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -7,23 +8,45 @@ extern NSString *const FIFinderiumPreferencesSuite;
 /// Set by the tweak on every window event. The app reads it as install proof.
 extern NSString *const FIStatusPath;
 
-// Shared identifiers mirror FinderiumDesign in the settings application.
 static inline NSString *FIDesign(NSString *key) {
-    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
-        (__bridge CFStringRef)FIFinderiumPreferencesSuite);
-    id result = CFBridgingRelease(value);
-    NSArray *known = @[@"chromium", @"glacier", @"pearl", @"obsidian", @"candy", @"mist", @"aurora", @"twilight", @"spectrum"];
-    return [result isKindOfClass:NSString.class] && [known containsObject:result] ? result : @"chromium";
+    id result = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+        (__bridge CFStringRef)FIFinderiumPreferencesSuite));
+    return [result isKindOfClass:NSString.class] && [FIDesignIdentifiers() containsObject:result] ? result : @"chromium";
+}
+BOOL FIFlag(NSString *key, BOOL fallback);
+static inline NSString *FITabShape(void) {
+    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("tabShape"),(__bridge CFStringRef)FIFinderiumPreferencesSuite));
+    if ([value isKindOfClass:NSString.class] && [@[@"chromium",@"compact",@"capsule",@"slanted",@"rounded"] containsObject:value]) return value;
+    NSString *theme=FIDesign(@"tabDesign");
+    if ([@[@"mist",@"minimalList"] containsObject:theme]) return @"capsule";
+    if ([@[@"spectrum",@"colorRibbon"] containsObject:theme]) return @"slanted";
+    if ([@[@"obsidian",@"charcoalDarkRU",@"midnightBlue"] containsObject:theme]) return @"compact";
+    return @"chromium";
+}
+static inline BOOL FITransparentBackground(void) {
+    return FIFlag(@"clearGlassEnabled",NO) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+}
+static inline CGFloat FIBackgroundOpacity(void) {
+    if (!FITransparentBackground()) return FIFlag(@"liquidGlassEnabled",NO) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? .82 : 1;
+    id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("transparencyPercent"),(__bridge CFStringRef)FIFinderiumPreferencesSuite));
+    CGFloat percent=[value isKindOfClass:NSNumber.class] ? [value doubleValue] : 60;
+    return 1-MIN(100,MAX(0,percent))/100;
 }
 static inline BOOL FIDesignDark(NSString *theme) {
-    return [@[@"obsidian", @"aurora", @"twilight", @"spectrum", @"glacier"] containsObject:theme];
+    NSColor *color = [FIPaletteColor(theme, @"Content") colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    return color.redComponent*.2126 + color.greenComponent*.7152 + color.blueComponent*.0722 < .5;
 }
 static inline NSColor *FIDesignAccent(NSString *theme, NSUInteger index) {
-    if ([theme isEqualToString:@"candy"] || [theme isEqualToString:@"spectrum"])
-        return [NSColor colorWithCalibratedHue:fmod(0.60 + index * 0.19, 1.0) saturation:0.65 brightness:0.95 alpha:1];
-    if ([theme isEqualToString:@"aurora"] || [theme isEqualToString:@"twilight"])
-        return [NSColor colorWithCalibratedRed:0.55 green:0.27 blue:0.95 alpha:1];
-    return [NSColor colorWithCalibratedRed:0.25 green:0.62 blue:1 alpha:1];
+    return [NSColor colorWithCalibratedHue:fmod(.60 + index*.137, 1) saturation:.60 brightness:.88 alpha:1];
+}
+static inline NSColor *FIWindowPalette(NSWindow *window, NSString *theme, NSString *role) {
+    if ([theme isEqual:@"chromium"])
+        theme = [[window.effectiveAppearance bestMatchFromAppearancesWithNames:
+            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua] ? @"obsidian" : @"classicLight";
+    return FIPaletteColor(theme, role);
+}
+static inline NSColor *FIChromeColor(NSWindow *window) {
+    return FIWindowPalette(window, FIDesign(@"finderDesign"), @"Toolbar");
 }
 void FIApplyPreferences(void);
 BOOL FIFlag(NSString *key, BOOL fallback);
@@ -33,6 +56,8 @@ NSWindow *_Nullable FIActiveFolderWindow(void);
 @interface FinderiumTabStrip : NSView
 - (instancetype)initWithHostWindow:(NSWindow *)window;
 - (void)refresh;
+- (BOOL)moveTabWindow:(NSWindow *)window toIndex:(NSUInteger)index;
+@property (nonatomic, readonly) BOOL reordering;
 @property (nonatomic, weak) NSWindow *hostWindow;
 @end
 
