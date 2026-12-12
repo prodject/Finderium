@@ -24,6 +24,11 @@ NSWindow *_Nullable FIActiveFolderWindow(void);
 
 @interface FinderiumDualMode : NSObject
 + (BOOL)isDualForWindow:(NSWindow *)window;
++ (NSArray<NSString *> *)pairedTabTitlesForWindow:(NSWindow *)window;
++ (BOOL)isBorrowedWindow:(NSWindow *)window;
++ (void)activatePaneForSourceWindow:(NSWindow *)window;
++ (void)restoreForClosingWindow:(NSWindow *)window;
++ (NSString *)layoutReportForWindow:(NSWindow *)window;
 + (BOOL)toggleForWindow:(NSWindow *)window;
 + (BOOL)switchActivePaneInWindow:(NSWindow *)window;
 + (void)refreshAll;
@@ -36,5 +41,6 @@ extern int FIHiddenTabBarCount;
 NSString *FIWindowLayoutReport(NSWindow *window);
 BOOL FIPerformMenuItemKey(NSString *key);
 BOOL FIOpenNewTab(NSWindow *window);
+NSString *FIShortcutKeyForEvent(NSEvent *event);
 
 NS_ASSUME_NONNULL_END

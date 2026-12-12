@@ -16,6 +16,9 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @interface FinderiumTabView : NSView
 @property (nonatomic, strong) NSTextField *label;
 @property (nonatomic, strong) NSImageView *iconView;
+@property (nonatomic, strong) NSTextField *secondLabel;
+@property (nonatomic, strong) NSImageView *secondIcon;
+@property (nonatomic) BOOL paired;
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, weak) NSWindow *targetWindow;
 @property (nonatomic, copy) NSURL *iconURL;
@@ -44,6 +47,17 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     _label.lineBreakMode = NSLineBreakByTruncatingTail;
     _label.maximumNumberOfLines = 1;
     [self addSubview:_label];
+
+    _secondLabel = [NSTextField labelWithString:@""];
+    _secondLabel.font = _label.font;
+    _secondLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    _secondLabel.maximumNumberOfLines = 1;
+    _secondLabel.hidden = YES;
+    [self addSubview:_secondLabel];
+    _secondIcon = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    _secondIcon.image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+    _secondIcon.hidden = YES;
+    [self addSubview:_secondIcon];
 
     _closeButton = [NSButton buttonWithImage:FISymbol(@"xmark", 9) target:nil action:nil];
     _closeButton.bordered = NO;
@@ -79,6 +93,15 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     [[NSColor.separatorColor colorWithAlphaComponent:self.selected ? 0.55 : 0.25] setStroke];
     outline.lineWidth = 0.5;
     [outline stroke]; // No bottom stroke: active tab flows into the toolbar.
+    if (self.paired) {
+        [NSColor.separatorColor setStroke];
+        NSBezierPath *separator = [NSBezierPath bezierPath];
+        CGFloat middle = (NSWidth(self.bounds) - 25) / 2 + 5;
+        [separator moveToPoint:NSMakePoint(middle, 8)];
+        [separator lineToPoint:NSMakePoint(middle, NSHeight(self.bounds) - 9)];
+        separator.lineWidth = 0.5;
+        [separator stroke];
+    }
 }
 
 - (void)layout {
@@ -86,12 +109,17 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     CGFloat center = NSMidY(self.bounds) - 1;
     self.iconView.frame = NSMakeRect(21, center - 8, 16, 16);
     self.closeButton.frame = NSMakeRect(NSWidth(self.bounds) - 34, center - 9, 18, 18);
-    self.label.frame = NSMakeRect(44, center - 8, MAX(0, NSWidth(self.bounds) - 81), 16);
+    CGFloat contentEnd = NSWidth(self.bounds) - 37;
+    CGFloat middle = (NSWidth(self.bounds) - 25) / 2 + 5;
+    self.label.frame = NSMakeRect(44, center - 8, MAX(0, (self.paired ? middle - 8 : contentEnd) - 44), 16);
+    self.secondIcon.frame = NSMakeRect(middle + 10, center - 8, 16, 16);
+    self.secondLabel.frame = NSMakeRect(middle + 33, center - 8, MAX(0, contentEnd - middle - 33), 16);
 }
 
 - (void)setSelected:(BOOL)selected {
     if (_selected != selected) { _selected = selected; self.needsDisplay = YES; }
     self.label.textColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    self.secondLabel.textColor = self.label.textColor;
     self.closeButton.contentTintColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
     [self setAccessibilityValue:@(selected)];
 }
@@ -210,9 +238,15 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
         NSWindow *window = windows[i];
         FinderiumTabView *tab = self.tabs[i];
         tab.targetWindow = window;
-        tab.label.stringValue = window.title.length ? window.title : @"Finder";
+        NSArray<NSString *> *pairTitles = [FinderiumDualMode pairedTabTitlesForWindow:window];
+        tab.paired = pairTitles.count == 2;
+        tab.secondLabel.hidden = !tab.paired;
+        tab.secondIcon.hidden = !tab.paired;
+        tab.label.stringValue = tab.paired ? pairTitles[0] : (window.title.length ? window.title : @"Finder");
+        tab.secondLabel.stringValue = tab.paired ? pairTitles[1] : @"";
+        NSString *accessibleTitle = tab.paired ? [pairTitles componentsJoinedByString:@" и "] : tab.label.stringValue;
         tab.toolTip = window.representedURL.path ?: tab.label.stringValue;
-        [tab setAccessibilityLabel:tab.label.stringValue];
+        [tab setAccessibilityLabel:accessibleTitle];
         NSURL *url = window.representedURL;
         if (url.isFileURL && ![tab.iconURL isEqual:url]) {
             tab.iconView.image = [NSWorkspace.sharedWorkspace iconForFile:url.path];
@@ -239,14 +273,19 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     CGFloat available = MAX(0, NSWidth(self.bounds) - 38);
     NSUInteger count = self.tabs.count;
     CGFloat preferred = FIFlag(@"compactTabs", NO) ? 160 : FITabPreferredWidth;
+    CGFloat units = 0;
+    for (FinderiumTabView *tab in self.tabs) units += tab.paired ? 2 : 1;
     CGFloat width = count ? MIN(preferred, MAX(FITabMinimumWidth,
-        (available + FITabOverlap * (count - 1)) / count)) : 0;
-    CGFloat total = count ? count * (width - FITabOverlap) + FITabOverlap : 0;
+        (available + FITabOverlap * (count - 1)) / units)) : 0;
+    CGFloat total = count ? units * width - FITabOverlap * (count - 1) : 0;
     CGFloat viewport = MIN(total, available);
     self.scrollView.frame = NSMakeRect(0, 0, viewport, height);
     self.tabContainer.frame = NSMakeRect(0, 0, total, height);
+    CGFloat x = 0;
     for (NSUInteger i = 0; i < count; i++) {
-        self.tabs[i].frame = NSMakeRect(i * (width - FITabOverlap), 0, width, height);
+        CGFloat tabWidth = width * (self.tabs[i].paired ? 2 : 1);
+        self.tabs[i].frame = NSMakeRect(x, 0, tabWidth, height);
+        x += tabWidth - FITabOverlap;
         [self.tabs[i] setNeedsLayout:YES];
     }
     self.plusButton.frame = NSMakeRect(viewport + 3, MAX(0, (height - 28) / 2), 28, 28);
@@ -268,8 +307,10 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.7 tabs=%lu dual=%d\nlayout: %@\n",
-        getpid(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host)];
+    [FinderiumDualMode refreshAll];
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.11 tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+        getpid(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
+        [FinderiumDualMode layoutReportForWindow:host]];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 @end

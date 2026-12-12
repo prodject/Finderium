@@ -164,3 +164,88 @@ Sidebar второй области Dual Mode не сдвигает всю ст�
 с 200 до 230 точек, сворачивание и восстановление sidebar, а также прежние
 проверки создания вкладок и сохранения группы. Проверка 1.7 внутри Finder
 после переустановки остаётся открытой.
+
+## Переработка Dual Mode — 12 декабря 2026 года
+
+Скриншот пользователя показал некорректную компоновку после ⌘U. Предыдущий
+код заменял `NSWindow.contentView` на NSSplitView и помещал в него два корневых
+contentView, сохраняя зависимости от рамок и отступов исходных окон.
+
+Через REA/Frida выполнена ограниченная проверка метаданных и существующего
+дерева объектов Finder (pid 42838), без запуска файловых операций:
+
+- `TBrowserContentViewController` имеет `browserContainerController`,
+  `addBrowserContainerView`, `removeBrowserContainerView` и setter контейнера.
+- Внутри его NSView находится отдельный TUpdateLayerView браузерного контейнера,
+  закреплённый четырьмя constraints по границам родителя.
+- `TBrowserWindowController` имеет `activeContainer` и `setActiveContainer:`.
+- Отступы содержимого обслуживает `TContainerLayoutManager` через
+  `browserViewContentInsets`. Наличие этих методов не доказывает корректность
+  их использования в Dual Mode; требуется приёмка собранной версии.
+
+Свидетельства REA: `ev_c8e28aea2bc4cdc6c0fd97ba6dd5767c997c82ba7ab99773396c5a6e8e1c9c1e`
+(дерево объектов), `ev_ddcbcda1bf26c0fef82e0ca5e5347157c092e94a348d8e0702ca95533106aaf0`
+(селекторы), `ev_daa6607d9e5fe5c0e3a97dcb4d0848367e905272be79cc60d24489d869e95a45`
+(layout manager), `ev_93f99e9c8129e38475b4a702cb539b7cdfe3417c8383b512a1a9bbd08d30479a`
+(запрос constraints; результат получен последующим status). Frida-сессия закрыта,
+процесс Finder после отключения инструментирования оставался запущен.
+
+В диагностической сборке 1.8 корневые contentView и content controllers окон
+не заменяются. В две ограниченные области переносится только view существующего
+браузерного контейнера. Общий split закреплён по contentLayoutGuide ниже оконного
+заголовка. Сохраняются и восстанавливаются исходные constraints, autoresizing и
+отступы. Native-привязка активного контейнера не должна заменять парные views;
+локальные guards действуют только для текущей пары. Отступ верхней панели не
+добавляется повторно к вложенному браузеру.
+
+⌥Tab и щелчок выбирают activeContainer штатного оконного контроллера. У областей
+есть собственные строки навигации. Закрытие посторонней вкладки больше не
+разбирает все пары. Чужое отдельное окно не используется вместо соседней вкладки.
+При неподдерживаемой структуре или ширине окна менее 960 точек операция отклоняется.
+Для включения нужны две соседние обычные вкладки; автоматическое создание второй
+вкладки при единственной пока не реализовано.
+
+`./scripts/test-dual.sh` проверяет реальные окна и layout AppKit с модельными
+Finder-контроллерами: неизменность корневых views, границы обеих областей, выбор
+activeContainer и фокуса, resize, разделитель, переключение вкладок, восстановление
+constraints/отступов/порядка вкладок, повторное включение и отсутствие захвата
+постороннего окна. Эти проверки и прежний `test-chrome.sh` проходят.
+
+**Приёмка 1.8 в самом Finder ожидает переустановки пользователем.** Независимая
+навигация, режимы просмотра, перенос файлов и отмена в двух областях пока не
+подтверждены. Тесты с модельными контроллерами этого не заменяют.
+
+### Отказ ⌘U при русской раскладке
+
+При непосредственной проверке установленной 1.8 команда не доходила до
+`toggleForWindow:`. Ограниченная трассировка именно запрошенного сочетания
+показала: код клавиши 32, модификатор Command, текстовый фокус отсутствует,
+а сравнение символа с латинским `u` возвращает false. Это отдельная причина
+звукового сигнала; корректность размещения двух областей в Finder ещё не
+подтверждена. Метаданные контроллеров и сигнатуры NSEdgeInsets прошли проверку.
+Свидетельства: `ev_2e9ea36e719eec83aabffebfd3866c3261d3e1562f23b6dbcddae34396f45d12`
+и `ev_da8cb4527d4b5e126dbcc2851c2044896b078a498230c66928461318b318c053`
+(сообщения доступны в последующем статусе Frida-сессии).
+
+В сборке 1.9 поддерживаемые Command-сочетания с нелатинским символом
+сопоставляются с ANSI-позицией клавиши. Обычный текст и семантика латинских
+раскладок не меняются. Тестируются «г»→⌘U, «е»→⌘T, «ч»→⌘X,
+«с»→⌘C, «м»→⌘V, отсутствие преобразования без Command и сохранение
+латинского символа другой раскладки. Трассировка была ограничена метаданными
+этой команды и логическим результатом сравнения; произвольный ввод не записывался.
+Сессия инструментирования закрыта. Сборка и тесты проходят; приёмка 1.9
+в установленном Finder ожидает повторной установки пользователем.
+
+
+### Dual Mode 1.10 — pane-local native sidebar layout
+
+Read-only runtime inspection of Finder 1.9 found correctly sized outer panes (735/734 pt), but the native right TSplitView was positioned at x=-435 with width 1169 inside a 734 pt parent. Its sidebar overlay and safe-area layout remained window-relative (REA ev_756e48e9513549a55f6b6206a35eb90ecf8e667c9a1c72bcd89376b2bb6c1c3b; subsequent session observation).
+
+The embedded NSSplitViewController now disables full-height sidebar sections and automatic overlay safe-area adjustments while paired, forces inline sidebars, and limits sidebar width to 240 pt (respecting the native minimum). All modified split-item settings are saved and restored on exit. The integration model now includes a real NSSplitViewController with sidebar and content items and verifies geometry plus restoration. Chrome tests pass. Live Finder verification requires installing the rebuilt 1.10 bundle; the screenshot defect is not yet confirmed fixed.
+
+
+### Dual Mode 1.11 — joined tab and right sidebar
+
+The paired titlebar tab now displays two folder labels and icons inside one wider Chrome-shaped outline. Both folder names are exposed in its accessibility label; unrelated tabs retain their usual width. The right native sidebar split uses right-to-left geometry, placing its sidebar at the outer right edge without changing the order of its split items or the text direction of its content. Its original layout direction is restored when unpairing.
+
+AppKit integration tests verify both joined-tab labels and width, the actual right sidebar frame relative to the file list, and direction restoration. Dual Mode and Chrome integration tests pass. Live Finder appearance remains pending installation of 1.11.

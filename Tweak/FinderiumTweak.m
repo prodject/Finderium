@@ -346,6 +346,7 @@ static void FIRestoreNativeAccessories(FinderiumWindowChrome *chrome) {
 
 void FIAttachTabStrip(NSWindow *window) {
     if (!FIIsFolderWindow(window)) return;
+    if ([FinderiumDualMode isBorrowedWindow:window]) return;
     FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
     if (chrome.updating) return;
     NSRect originalFrame = window.frame;
@@ -557,10 +558,28 @@ static FIAction FIActionForKey(NSString *key, NSEventModifierFlags flags, NSInte
     return FIActionNone;
 }
 
-static NSEvent *FIDispatchKey(NSEvent *event, NSWindow *window) {
+NSString *FIShortcutKeyForEvent(NSEvent *event) {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if ([key isEqualToString:@"\t"]) return @"tab";
+    // Russian and other non-Latin layouts do not necessarily expose the Latin
+    // command character here. Keep Latin layouts (including Dvorak) semantic;
+    // use ANSI positions only for non-Latin command characters we support.
+    if ((event.modifierFlags & NSEventModifierFlagCommand) && key.length == 1 && [key characterAtIndex:0] > 127) {
+        switch (event.keyCode) {
+            case 32: return @"u";
+            case 17: return @"t";
+            case 7: return @"x";
+            case 8: return @"c";
+            case 9: return @"v";
+            default: break;
+        }
+    }
+    return key ?: @"";
+}
+
+static NSEvent *FIDispatchKey(NSEvent *event, NSWindow *window) {
+    NSString *key = FIShortcutKeyForEvent(event);
     if (key.length == 0) return event;
-    if ([key isEqualToString:@"\t"]) key = @"tab";
 
     NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     NSInteger index = -1;
@@ -660,7 +679,7 @@ static void FIInstall(void) {
         NSWindow *window = note.object;
         if (!FIIsFolderWindow(window)) return;
         FIRememberClosedURL(window);
-        [FinderiumDualMode restoreAll];
+        [FinderiumDualMode restoreForClosingWindow:window];
     }];
     [center addObserverForName:NSApplicationWillTerminateNotification
                         object:nil

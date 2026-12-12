@@ -10,6 +10,7 @@ xcrun clang -fobjc-arc -fmodules -Wall -Wextra -Wno-unused-parameter \
     "$ROOT/Tests/FinderiumChromeTests/WindowChromeTests.m" \
     "$ROOT/Tweak/FinderiumTweak.m" "$ROOT/Tweak/FinderiumTabStrip.m" \
     "$ROOT/Tweak/FinderiumDualMode.m" \
+    "$ROOT/Tweak/FinderiumChrome.m" \
     -framework Cocoa -framework ApplicationServices -framework UniformTypeIdentifiers \
     -o "$TEST_BUILD/chrome-tests"
 "$TEST_BUILD/chrome-tests" "$OUTPUT"

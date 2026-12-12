@@ -91,22 +91,24 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
 }
 
 - (void)goBack:(id)sender {
+    [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow];
     if (!FIPerformMenuItemKey(@",") && !FIPerformMenuItemKey(@"[")) {
         FIPerformMenuItemKey(@"\u2190");
     }
 }
 
 - (void)goForward:(id)sender {
+    [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow];
     if (!FIPerformMenuItemKey(@".") && !FIPerformMenuItemKey(@"]")) {
         FIPerformMenuItemKey(@"\u2192");
     }
 }
 
-- (void)viewIcons:(id)sender { FIPerformMenuItemKey(@"1"); }
-- (void)viewList:(id)sender { FIPerformMenuItemKey(@"2"); }
-- (void)viewColumns:(id)sender { FIPerformMenuItemKey(@"3"); }
-- (void)viewGallery:(id)sender { FIPerformMenuItemKey(@"4"); }
+- (void)viewIcons:(id)sender { [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow]; FIPerformMenuItemKey(@"1"); }
+- (void)viewList:(id)sender { [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow]; FIPerformMenuItemKey(@"2"); }
+- (void)viewColumns:(id)sender { [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow]; FIPerformMenuItemKey(@"3"); }
+- (void)viewGallery:(id)sender { [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow]; FIPerformMenuItemKey(@"4"); }
 
-- (void)search:(id)sender { FIPerformMenuItemKey(@"f"); }
+- (void)search:(id)sender { [FinderiumDualMode activatePaneForSourceWindow:self.hostWindow]; FIPerformMenuItemKey(@"f"); }
 
 @end
