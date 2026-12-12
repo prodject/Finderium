@@ -1,6 +1,7 @@
 [
   {
-    "name": "Classic Light RU",
+    "id": "classicLightRU",
+    "name": "Classic Light",
     "source": "русское_окно_finder_с_файлами_и_папками.png",
     "colors": {
       "Tab strip": "#D6D6EC",
@@ -132,7 +133,8 @@
     }
   },
   {
-    "name": "Charcoal Dark RU",
+    "id": "charcoalDarkRU",
+    "name": "Charcoal Dark",
     "source": "a_dark_macos_style_finder_window_concept_macos_27.png",
     "colors": {
       "Tab strip": "#16161E",

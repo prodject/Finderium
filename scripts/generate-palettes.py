@@ -11,11 +11,11 @@ aliases = {'Blue Glass':'glacier', 'Frosted Light':'pearl', 'Graphite Dark':'obs
 def identifier(name):
     words = name.split()
     return words[0].lower() + ''.join(words[1:])
-entries = {aliases.get(p['name'], identifier(p['name'])):p for p in palettes}
+entries = {p.get('id', aliases.get(p['name'], identifier(p['name']))):p for p in palettes}
 assert len(entries) == len(palettes), 'Duplicate palette identifiers'
 order = ['chromium','glacier','pearl','obsidian','candy','mist','aurora','twilight','spectrum']
 order += [key for key in entries if key not in order]
-entries['chromium'] = next(p for p in palettes if p['name']=='Classic Light')
+entries['chromium'] = entries['classicLight']
 roles = ['Tab strip','Active tab','Toolbar','Sidebar','Content']
 for p in entries.values():
     for key in roles:
