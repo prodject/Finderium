@@ -9,6 +9,9 @@ public enum FinderiumDesign: String, CaseIterable {
 }
 
 public enum FinderiumDefaults {
+    public static let liquidGlass = "liquidGlassEnabled"
+    public static let clearGlass = "clearGlassEnabled"
+    public static let glassGlow = "glassGlowEnabled"
     public static let tabDesign = "tabDesign"
     public static let finderDesign = "finderDesign"
 
@@ -42,6 +45,9 @@ public enum FinderiumDefaults {
 
     public static func registerDefaults() {
         defaults().register(defaults: [
+            liquidGlass: true,
+            clearGlass: true,
+            glassGlow: true,
             service: true,
             tabs: true,
             dualMode: true,

@@ -37,6 +37,7 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @property (nonatomic, strong) NSTextField *secondLabel;
 @property (nonatomic, strong) NSImageView *secondIcon;
 @property (nonatomic) BOOL paired;
+@property (nonatomic) BOOL leadingTab;
 @property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, weak) NSWindow *targetWindow;
 @property (nonatomic, copy) NSURL *iconURL;
@@ -90,6 +91,17 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 
 - (NSBezierPath *)tabOutline {
     NSString *theme = FIDesign(@"tabDesign");
+    if (self.leadingTab) {
+        CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds) - 2;
+        NSBezierPath *edge = [NSBezierPath bezierPath];
+        [edge moveToPoint:NSZeroPoint];
+        [edge lineToPoint:NSMakePoint(0,h)];
+        [edge lineToPoint:NSMakePoint(w-23,h)];
+        [edge curveToPoint:NSMakePoint(w-12,h-9) controlPoint1:NSMakePoint(w-17,h) controlPoint2:NSMakePoint(w-13,h-3)];
+        [edge lineToPoint:NSMakePoint(w-10,10)];
+        [edge curveToPoint:NSMakePoint(w,0) controlPoint1:NSMakePoint(w-8,3) controlPoint2:NSMakePoint(w-6,0)];
+        return edge;
+    }
     if ([theme isEqualToString:@"mist"]) {
         return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 7, 3) xRadius:15 yRadius:15];
     }
@@ -132,7 +144,10 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
                     : [NSColor colorWithWhite:1 alpha:self.selected ? 0.92 : 0.40];
         if (luminous || [theme isEqualToString:@"candy"])
             base = [base blendedColorWithFraction:self.selected ? 0.40 : 0.17 ofColor:accent];
-        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency)
+        if (luminous && FIFlag(@"liquidGlassEnabled", YES))
+            base = [base colorWithAlphaComponent:self.selected ? .65 : .35];
+        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ||
+            NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
             base = [base colorWithAlphaComponent:1];
         NSColor *text = dark ? NSColor.whiteColor : NSColor.blackColor;
         self.label.textColor = self.secondLabel.textColor = [text colorWithAlphaComponent:self.selected ? 1 : 0.78];
@@ -315,6 +330,7 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
         NSWindow *window = windows[i];
         FinderiumTabView *tab = self.tabs[i];
         tab.targetWindow = window;
+        tab.leadingTab = i == 0;
         NSArray<NSString *> *pairTitles = [FinderiumDualMode pairedTabTitlesForWindow:window];
         tab.paired = pairTitles.count == 2;
         tab.secondLabel.hidden = !tab.paired;

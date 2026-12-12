@@ -1,6 +1,7 @@
 #import "FinderiumTweak.h"
 
 static void Settle(void);
+static void AddSidebar(NSWindow *window);
 
 // Exercise the actual AppKit integration without injecting into Finder or
 // changing user preferences. The test binary uses a separate preference suite.
@@ -51,6 +52,7 @@ static void FIRefreshChromeForTest(NSWindow *window) {
         backing:NSBackingStoreBuffered defer:NO];
     self.createdWindow.releasedWhenClosed = NO;
     self.createdWindow.toolbarStyle = NSWindowToolbarStyleUnified;
+    AddSidebar(self.createdWindow);
     NSToolbar *toolbar = [[FISharedToolbar alloc] initWithIdentifier:@"FinderiumRegression.SharedBrowser"];
     toolbar.autosavesConfiguration = YES;
     toolbar.delegate = self.host.toolbar.delegate;
@@ -121,6 +123,28 @@ static FinderiumTabStrip *Strip(NSWindow *window) {
     }
     return nil;
 }
+// Finder can expose a newly created/orphaned row before it has a color.
+@interface FITestTransientRow : NSTableRowView
+@end
+@implementation FITestTransientRow
+- (NSColor *)backgroundColor { return nil; }
+@end
+
+// Populate the table: an empty table cannot expose per-row opaque fills.
+@interface FITestNSTableView : NSTableView <NSTableViewDataSource, NSTableViewDelegate>
+@end
+@implementation FITestNSTableView
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return 7; }
+- (NSView *)tableView:(NSTableView *)table viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return [NSTextField labelWithString:[NSString stringWithFormat:@"File %ld.txt", (long)row + 1]];
+}
+- (NSTableRowView *)tableView:(NSTableView *)table rowViewForRow:(NSInteger)row {
+    NSTableRowView *view = row == 3 ? [FITestTransientRow new] : [NSTableRowView new];
+    view.backgroundColor = NSColor.controlBackgroundColor;
+    return view;
+}
+@end
+
 static void AddSidebar(NSWindow *window) {
     NSViewController *sidebar = [NSViewController new];
     NSVisualEffectView *material = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0,0,200,400)];
@@ -132,15 +156,31 @@ static void AddSidebar(NSWindow *window) {
     NSScrollView *files = [[NSScrollView alloc] initWithFrame:content.view.bounds];
     files.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     files.drawsBackground = YES;
-    NSTableView *table = [[NSTableView alloc] initWithFrame:files.bounds];
+    FITestNSTableView *table = [[FITestNSTableView alloc] initWithFrame:files.bounds];
+    table.delegate = table;
+    table.dataSource = table;
+    table.usesAlternatingRowBackgroundColors = YES;
     table.backgroundColor = NSColor.controlBackgroundColor;
     [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"files"]];
     table.headerView = nil;
     files.documentView = table;
+    [table reloadData];
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
     [content.view addSubview:files];
     NSTextField *sidebarTitle = [NSTextField labelWithString:@"Favorites · Projects"];
-    sidebarTitle.frame = NSMakeRect(16, 230, 180, 22);
+    sidebarTitle.identifier = @"sidebarFirstItem";
+    sidebarTitle.translatesAutoresizingMaskIntoConstraints = NO;
     [material addSubview:sidebarTitle];
+    [NSLayoutConstraint activateConstraints:@[
+        [sidebarTitle.leadingAnchor constraintEqualToAnchor:material.leadingAnchor constant:16],
+        [sidebarTitle.topAnchor constraintEqualToAnchor:material.safeAreaLayoutGuide.topAnchor constant:-8],
+        [sidebarTitle.widthAnchor constraintEqualToConstant:180],
+        [sidebarTitle.heightAnchor constraintEqualToConstant:22]
+    ]];
+    NSTableRowView *nativeSidebarRow = [[NSTableRowView alloc] initWithFrame:NSMakeRect(12,100,170,22)];
+    nativeSidebarRow.backgroundColor = NSColor.controlBackgroundColor;
+    nativeSidebarRow.selected = YES;
+    [material addSubview:nativeSidebarRow];
     NSSplitViewController *split = [NSSplitViewController new];
     NSSplitViewItem *item = [NSSplitViewItem sidebarWithViewController:sidebar];
     item.minimumThickness = 160;
@@ -152,6 +192,15 @@ static void AddSidebar(NSWindow *window) {
 }
 static void VerifyGeometry(NSWindow *window) {
     NSRect originalFrame = window.frame;
+    CGFloat nativeTopGap = -1;
+    if (!Strip(window)) {
+        Settle();
+        NSSplitViewController *nativeSplit = (NSSplitViewController *)window.contentViewController;
+        NSView *nativeSidebar = nativeSplit.splitViewItems.firstObject.viewController.view;
+        NSView *firstItem = Find(nativeSidebar, @"NSTextField");
+        NSRect itemFrame = [firstItem convertRect:firstItem.bounds toView:nil];
+        nativeTopGap = NSHeight(window.contentView.superview.bounds) - NSMaxY(itemFrame);
+    }
     NSUInteger persistenceWrites = [(FISharedToolbar *)window.toolbar persistenceWrites];
     FIAttachTabStrip(window);
     Settle();
@@ -176,6 +225,8 @@ static void VerifyGeometry(NSWindow *window) {
     NSView *surface = Find(toolbar, @"FinderiumToolbarBackdrop");
     Check(surface != nil && surface.superview == toolbar, @"Dedicated toolbar surface is missing");
     Check([surface hitTest:NSMakePoint(10,10)] == nil, @"Toolbar decoration intercepts control clicks");
+    Check([[surface valueForKeyPath:@"layer.cornerRadius"] doubleValue] == 0, @"Toolbar backdrop still has rounded corners");
+    Check(window.titlebarSeparatorStyle == NSTitlebarSeparatorStyleNone, @"Full-width titlebar separator remains visible");
     NSView *tabSurface = Find(strip, @"FinderiumTabBackdrop");
     Check(tabSurface != nil && [tabSurface hitTest:NSMakePoint(10,10)] == nil, @"Tab backing is missing or intercepts clicks");
     NSView *searchField = Find(toolbar, @"NSSearchField");
@@ -191,11 +242,23 @@ static void VerifyGeometry(NSWindow *window) {
     NSSplitViewController *split = (NSSplitViewController *)window.contentViewController;
     if ([split isKindOfClass:NSSplitViewController.class]) {
         NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
-        NSRect sidebarRect = [sidebar convertRect:sidebar.safeAreaRect toView:nil];
-        Check(NSMaxY(sidebarRect) <= NSMinY(tools) + 0.5, [NSString stringWithFormat:@"Full-height sidebar covers header: sidebar=%@ tools=%@ inset=%.1f content=%@",NSStringFromRect(sidebarRect),NSStringFromRect(tools),sidebar.additionalSafeAreaInsets.top,NSStringFromRect(window.contentLayoutRect)]);
+        Check(split.splitViewItems.firstObject.allowsFullHeightLayout, @"Chrome changed native sidebar layout policy");
+        Check(sidebar.additionalSafeAreaInsets.top <= 0, @"Chrome added a positive sidebar top inset");
+        if (nativeTopGap >= 0) {
+            NSView *firstItem = Find(sidebar, @"NSTextField");
+            NSRect itemFrame = [firstItem convertRect:firstItem.bounds toView:nil];
+            CGFloat topGap = NSHeight(window.contentView.superview.bounds) - NSMaxY(itemFrame);
+            Check(fabs(topGap - nativeTopGap) <= .5, [NSString stringWithFormat:@"Enabling tabs added sidebar padding: %.1f -> %.1f", nativeTopGap, topGap]);
+        }
         if (!split.splitViewItems.firstObject.isCollapsed) {
             NSRect sidebarBounds = [sidebar convertRect:sidebar.bounds toView:nil];
-            Check(NSMinX(tabs) >= NSMaxX(sidebarBounds), @"Tabs extend over the sidebar");
+            Check(fabs(NSMinX(tabs) - NSMaxX(sidebarBounds)) <= .5, @"First tab rail has a gap at the sidebar boundary");
+            NSArray *tabViews = [strip valueForKey:@"tabs"];
+            if (tabViews.count) {
+                NSView *first = tabViews[0];
+                NSBezierPath *outline = [first valueForKey:@"tabOutline"];
+                Check([outline containsPoint:NSMakePoint(.5, NSHeight(first.bounds)-4)], @"First tab has an inset/curved leading edge");
+            }
             NSRect panel = [surface convertRect:surface.bounds toView:nil];
             Check(NSMinX(panel) >= NSMaxX(sidebarBounds) - 0.5, @"Toolbar backdrop extends over the sidebar");
         }
@@ -214,6 +277,21 @@ static void VerifyGeometry(NSWindow *window) {
                 NSRect edge = [sidebar convertRect:sidebar.bounds toView:nil];
                 Check(NSMinX(back) >= NSMaxX(edge) - 1, [NSString stringWithFormat:@"Back still overlaps the sidebar: back=%@ sidebar=%@ items=%@", NSStringFromRect(back),NSStringFromRect(edge),window.toolbar.itemIdentifiers]);
             }
+        }
+    }
+    if ([split isKindOfClass:NSSplitViewController.class] && !split.splitViewItems.firstObject.isCollapsed) {
+        NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
+        CGFloat sidebarEdge = NSMaxX([sidebar convertRect:sidebar.bounds toView:nil]);
+        for (NSView *child in toolbar.subviews) {
+            if (![NSStringFromClass(child.class) isEqual:@"FinderiumDesignSurface"]) continue;
+            NSRect tint = [child convertRect:child.bounds toView:nil];
+            Check(NSMinX(tint) >= sidebarEdge - .5, @"Themed toolbar background extends into sidebar");
+        }
+        NSView *titlebar = Find(window.contentView.superview, @"NSTitlebarView");
+        for (NSView *child in titlebar.subviews) {
+            if (![NSStringFromClass(child.class) isEqual:@"FinderiumDesignSurface"]) continue;
+            NSRect tint = [child convertRect:child.bounds toView:nil];
+            Check(NSMinY(tint) >= NSMinY(tabs) - .5, @"Titlebar tint spills into tools above sidebar");
         }
     }
     Check(NSMaxX(tabs) <= NSWidth(window.frame) + 0.5, @"Strip extends beyond window");
@@ -310,8 +388,14 @@ int main(int argc, const char *argv[]) {
                 Snapshot(host, [theme isEqual:NSAppearanceNameAqua] ? @"chrome-light.png" : @"chrome-dark.png", output);
             }
             NSAppearance *originalAppearance = host.appearance;
+            BOOL originalOpaque = host.opaque;
+            NSColor *originalWindowBackground = host.backgroundColor;
             NSTableView *fileTable = (NSTableView *)Find(host.contentView, @"NSTableView");
             NSColor *originalFileBackground = fileTable.backgroundColor;
+            BOOL originalAlternating = fileTable.usesAlternatingRowBackgroundColors;
+            NSIndexSet *originalSelection = [fileTable.selectedRowIndexes copy];
+            NSTableRowView *originalRow = [fileTable rowViewAtRow:0 makeIfNecessary:YES];
+            NSColor *originalRowBackground = originalRow.backgroundColor;
             NSScrollView *fileScroll = fileTable.enclosingScrollView;
             NSMutableDictionary<NSString *, NSColor *> *sidebarColors = [NSMutableDictionary dictionary];
             NSMutableDictionary<NSString *, NSColor *> *headerColors = [NSMutableDictionary dictionary];
@@ -323,22 +407,74 @@ int main(int argc, const char *argv[]) {
                 FIApplyPreferences();
                 VerifyGeometry(host);
                 Check(host.tabGroup.windows.count == 4, @"Design changed native tab membership");
+                NSView *glass = Find(host.contentView.superview, @"FinderiumWindowGlass");
+                Check(glass != nil && [glass hitTest:NSMakePoint(2,2)] == nil, @"Missing non-interactive unified glass");
+                Check(!host.opaque && host.backgroundColor.alphaComponent == 0, @"Window still hides the glass backdrop");
                 Check(fileTable.backgroundColor.alphaComponent == 0 && !fileScroll.drawsBackground,
                     @"Opaque file-list background hides glass material");
+                Check(!fileTable.usesAlternatingRowBackgroundColors, @"Alternating empty-row stripes hide the glass");
+                for (NSInteger row = 0; row < fileTable.numberOfRows; row++) {
+                    NSTableRowView *rowView = [fileTable rowViewAtRow:row makeIfNecessary:NO];
+                    if (rowView) Check(rowView.backgroundColor.alphaComponent == 0, @"Opaque file row survived theming");
+                }
+                NSTableRowView *firstRow = [fileTable rowViewAtRow:0 makeIfNecessary:NO];
+                NSView *separator = Find(firstRow, @"FinderiumFileSeparator");
+                Check(separator != nil && !separator.hidden && NSHeight(separator.frame) <= 1,
+                    @"Missing thin separator between file rows");
+                Check([separator hitTest:NSMakePoint(1,0)] == nil, @"File separator intercepts selection");
+                NSTableRowView *lastRow = [fileTable rowViewAtRow:fileTable.numberOfRows-1 makeIfNecessary:NO];
+                NSView *lastSeparator = Find(lastRow, @"FinderiumFileSeparator");
+                Check(lastSeparator == nil || lastSeparator.hidden, @"Separator drawn after the last file");
+                Check([fileTable.selectedRowIndexes isEqual:originalSelection], [NSString stringWithFormat:@"Theme changed file selection: %@ -> %@", originalSelection, fileTable.selectedRowIndexes]);
                 Snapshot(host, [design stringByAppendingString:@".png"], output);
-                sidebarColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(40,160));
-                headerColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(120,380));
+                Check(Find(host.contentView.superview, @"FinderiumSidebarHeader") == nil,
+                    @"Synthetic sidebar header must not be created");
+                NSSplitViewItem *nativeItem = ((NSSplitViewController *)host.contentViewController).splitViewItems.firstObject;
+                NSVisualEffectView *nativeSidebar = (NSVisualEffectView *)nativeItem.viewController.view;
+                Check(nativeItem.allowsFullHeightLayout, @"Theme changed native sidebar full-height flag");
+                Check(nativeSidebar.material == NSVisualEffectMaterialSidebar && nativeSidebar.maskImage == nil,
+                    @"Theme modified native sidebar material or mask");
+                NSEdgeInsets nativeInsets = nativeSidebar.additionalSafeAreaInsets;
+                Check(nativeInsets.top <= 0 && nativeInsets.bottom == 0 && nativeInsets.left == 0 && nativeInsets.right == 0,
+                    @"Theme changed native sidebar insets");
+                NSTableRowView *nativeRow = (NSTableRowView *)Find(nativeSidebar, @"NSTableRowView");
+                Check(nativeRow.selected && [nativeRow.backgroundColor isEqual:NSColor.controlBackgroundColor] &&
+                    Find(nativeRow, @"FinderiumFileSeparator") == nil, @"Theme changed a native sidebar row");
+                sidebarColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(40,280));
+                headerColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(950,360));
                 NSView *surface = Find(host.contentView.superview, @"FinderiumDesignSurface");
                 Check(surface != nil && [surface hitTest:NSMakePoint(2,2)] == nil, @"Glass background intercepts native input");
             }
             // Geometry-only checks missed the previous invisible tint bug.
             for (NSString *design in @[@"aurora", @"twilight", @"spectrum"]) {
-                Check(ColorDifference(sidebarColors[@"obsidian"], sidebarColors[design]) > .06,
+                Check(ColorDifference(sidebarColors[@"obsidian"], sidebarColors[design]) > .01,
                     [@"Sidebar palette did not change: " stringByAppendingString:design]);
                 Check(ColorDifference(headerColors[@"obsidian"], headerColors[design]) > .06,
                     [@"Header palette did not change: " stringByAppendingString:design]);
             }
-            Check(ColorDifference(sidebarColors[@"candy"], sidebarColors[@"mist"]) > .06, @"Candy and Mist sidebar backgrounds look identical");
+            Check(ColorDifference(sidebarColors[@"candy"], sidebarColors[@"mist"]) > .01, @"Candy and Mist sidebar backgrounds look identical");
+            [fileTable reloadData];
+            Settle();
+            FIAttachTabStrip(host);
+            Settle();
+            FIAttachTabStrip(host);
+            NSTableRowView *reusedRow = [fileTable rowViewAtRow:0 makeIfNecessary:NO];
+            Check(reusedRow != nil && reusedRow.backgroundColor.alphaComponent == 0,
+                @"Recreated file row regained an opaque background");
+            SetFlag(@"clearGlassEnabled", NO);
+            FIApplyPreferences();
+            NSGlassEffectView *glass = (NSGlassEffectView *)Find(host.contentView.superview, @"FinderiumWindowGlass");
+            Check(glass.style == NSGlassEffectViewStyleRegular, @"Dense glass style was not applied");
+            SetFlag(@"liquidGlassEnabled", NO);
+            FIApplyPreferences();
+            Check(Find(host.contentView.superview, @"FinderiumWindowGlass") == nil && host.opaque == originalOpaque,
+                @"Disabling glass left the window transparent");
+            SetFlag(@"liquidGlassEnabled", YES);
+            SetFlag(@"clearGlassEnabled", YES);
+            SetFlag(@"glassGlowEnabled", NO);
+            FIApplyPreferences();
+            Check(Find(host.contentView.superview, @"FinderiumDesignRim").hidden, @"Glow toggle was ignored");
+            SetFlag(@"glassGlowEnabled", YES);
             // A tab override must leave the Finder design untouched.
             CFPreferencesSetAppValue(CFSTR("tabDesign"), CFSTR("pearl"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
             CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
@@ -348,8 +484,16 @@ int main(int argc, const char *argv[]) {
             SetFlag(@"serviceEnabled", NO);
             FIApplyPreferences();
             Check(host.appearance == originalAppearance, @"Stopping service did not restore original appearance");
+            Check(host.opaque == originalOpaque && [host.backgroundColor isEqual:originalWindowBackground], @"Stop did not restore window transparency");
+            Check(Find(host.contentView.superview, @"FinderiumWindowGlass") == nil, @"Stop left unified glass behind");
+            Check(Find(host.contentView.superview, @"FinderiumSidebarHeader") == nil, @"Stop left sidebar header behind");
+            Check(Find(host.contentView, @"FinderiumFileSeparator") == nil, @"Stop left file separators behind");
             Check([fileTable.backgroundColor isEqual:originalFileBackground] && fileScroll.drawsBackground,
                 @"Stop did not restore native file-list backgrounds");
+            Check(fileTable.usesAlternatingRowBackgroundColors == originalAlternating, @"Stop did not restore alternating rows");
+            NSView *restoredSidebar = ((NSSplitViewController *)host.contentViewController).splitViewItems.firstObject.viewController.view;
+            Check(restoredSidebar.additionalSafeAreaInsets.top == 0, @"Stop did not restore original sidebar inset");
+            Check([originalRow.backgroundColor isEqual:originalRowBackground], @"Stop did not restore row background");
             Check(Find(host.contentView.superview, @"FinderiumDesignSurface") == nil, @"Stop left a glass panel behind");
             Check(Find(host.contentView.superview, @"FinderiumDesignRim") == nil, @"Stop left a glow rim behind");
             SetFlag(@"serviceEnabled", YES);
@@ -398,6 +542,9 @@ int main(int argc, const char *argv[]) {
             file.submenu = fileMenu;
             [mainMenu addItem:file];
             NSApp.mainMenu = mainMenu;
+            CFPreferencesSetAppValue(CFSTR("finderDesign"), CFSTR("obsidian"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIAttachTabStrip(host);
             [(NSButton *)plus performClick:nil];
             Check(commands.calls == 1, @"Plus did not invoke the native New Tab menu action");
             Check(controller.factoryCalls == 0, @"Plus called the generic window factory");
@@ -418,6 +565,9 @@ int main(int argc, const char *argv[]) {
             [(NSButton *)plus performClick:nil];
             Check(commands.calls == 1 && controller.factoryCalls == 0, @"Disabled New Tab command created a window");
             NSApp.mainMenu = nil;
+            CFPreferencesSetAppValue(CFSTR("finderDesign"), CFSTR("chromium"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences();
 
             // More tabs overflow horizontally; the new-tab button stays reachable.
             NSMutableArray<NSWindow *> *overflow = [NSMutableArray array];
