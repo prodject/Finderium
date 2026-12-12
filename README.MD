@@ -1,203 +1,130 @@
 # Finderium
 
-Расширение штатного Finder для **macOS 27.2.1 и новее**. Finder по-прежнему показывает папки, выполняет файловые операции и остаётся приложением по умолчанию. Finderium добавляет вкладки в духе Google Chrome, двухпанельный режим внутри окна Finder и удобные сочетания клавиш. Settings и собственные элементы интерфейса Finderium используют системный Liquid Glass.
+<img src="icon/icon.png" width="96" alt="Finderium icon">
 
-Этот README описывает план. Доступен прототип меню Finderium. Полная совместимость и интеграция Dual Mode остаются предметом проверки. Первая целевая машина для проверки: MacBook Air M5.
+**Tabs, dual-pane browsing, and customizable appearance inside macOS Finder.**
 
-## 1. Как расширяем Finder
+Finderium extends the real Finder window. Folder views, navigation, selections, and file operations stay in Finder, with a menu bar app for settings and service controls.
 
-**Обязательное поведение:** одна общая строка вкладок в заголовке настоящего окна Finder, как в Chrome, в оформлении Liquid Glass. В Dual Mode под ней две независимые области Finder, каждая со своим путём, навигацией, выделением и режимом просмотра. Ориентир на скриншоте: вкладки `web` и `work` сверху, рядом два списка файлов и две панели инструментов. Два обычных окна, поставленных рядом, или отдельный файловый менеджер этому требованию не соответствуют.
+**Status:** experimental, locally signed builds. Current development version: **1.29**. The target platform is **macOS 27.2.1 or later on Apple silicon**. Finder and AppKit integration relies on private behavior, so compatibility needs to be checked after macOS updates.
+
+## Features
+
+### Tabs
+
+- A custom tab bar backed by Finder's native window tab groups.
+- Folder icons, titles, close buttons, and a new-tab button using Finder's own command.
+- Drag to reorder tabs within a window, with animated movement and scrolling when tabs overflow.
+- Compact tabs, optional color markers, and keyboard navigation.
+- Reopen a recently closed folder tab.
 
 ### Dual Mode
 
-Строка вкладок занимает общую верхнюю часть окна сразу после кнопок управления. Изменение ширины и скрытие sidebar сохраняют положение строки вкладок.
+Combine two neighboring Finder tabs into one tab with two independent folder panes. Each pane retains its native folder view, selection, navigation, and view mode. Resize the divider, click a pane or use a shortcut to switch focus, and split the pair back into ordinary tabs when finished. The right pane places its sidebar at the outer edge.
 
-- `⌘U` объединяет активную и соседнюю обычные вкладки в пару. Предлагаем брать соседнюю справа, а если её нет — слева. Если вкладка одна, открывать вторую на той же папке. Это проектные значения по умолчанию.
-- Повторное `⌘U` возвращает пару в две обычные вкладки, сохраняя обе папки. При переключении на другую вкладку и обратно пара сохраняется.
-- Щелчок или `⌥Tab` меняет активную область. `⌘X` помечает выделенное в активной области; после переключения `⌘V` перемещает файлы штатными средствами Finder. Drag & Drop между областями сохраняет системное поведение при копировании и перемещении.
-- Разделитель можно двигать; полезная ширина обеих областей сохраняется. Формат боковых меню и панелей инструментов сверяем с референсом, не копируя устаревшее оформление.
-- Текстовые поля и диалоги не перехватываются. При невозможности надёжно определить состояние окна Finderium не меняет вкладки или файлы.
+### Cut and paste
 
-### Способ интеграции
+Use **Command-X** to mark selected files for a move and **Command-V** to invoke Finder's native move command. Files stay in place until pasting. A menu bar indicator shows the pending cut count, and supported file views dim the marked items.
 
-[TotalFinder](https://totalfinder.binaryage.com/about) загружается в процесс Finder через Scripting Addition. Его [Dual Mode](https://totalfinder.binaryage.com/dual-mode) объединяет две соседние вкладки и сохраняет собственную панель инструментов у каждой области. Finderium повторяет этот способ установки:
+Finder handles conflicts, permissions, dialogs, and undo. Changing the clipboard, copying again, pressing Escape, or disabling the feature clears the pending cut state. Text editing and rename fields retain their normal keyboard behavior.
 
-- `Finderium.osax` лежит в `/Library/ScriptingAdditions` и загружается Finder при первом Apple-событии.
-- Инжектор загружает `Finderium.bundle` из `/Library/Application Support/Finderium/` в процесс Finder.
-- Код собирается как **arm64e**, подписывается adhoc с Hardened Runtime, как инжектор TotalFinder.
-- Нужны выключенный SIP и boot-arg `-arm64e_preview_abi`. Это условие проверяется при установке.
+### Appearance
 
-Finder.app на диске не меняется. После `scripts/uninstall.sh` и перезапуска Finder поведение полностью штатное.
+- **18 appearance presets**, including Chromium, Glacier, Pearl, Obsidian, Candy, Mist, Aurora, Twilight, and Spectrum.
+- Independent tab **shape** and **color**: Chromium, Compact, Capsule, Slanted, and Rounded shapes can be combined with a palette.
+- A Finder-wide palette sets window and tab colors; tab colors can then be overridden separately.
+- Optional Liquid Glass blur and a separate **0–100% transparency** control.
+- Optional file-area coloring and toolbar coloring, with adjustable toolbar color intensity.
+- An alternative appearance with the earlier gradients, glass, and glow effects. Tab shapes, blur, and transparency remain adjustable in this mode. Newer palettes map to the closest earlier style.
+- Subtle sidebar tinting in the alternative appearance, while preserving native layout and input handling.
+- Thin file-list separators and hover/selection animations, with system accessibility preferences taken into account.
 
-Публичный Finder Sync не умеет добавлять строку вкладок и вторую область в окно. Поэтому строка вкладок работает через публичный `NSWindowTabGroup` (Finder сам держит вкладки в нём), а Dual Mode переносит второе настоящее представление папки Finder в `NSSplitView` внутри того же окна. Второй файловый менеджер не создаётся.
+## Requirements
 
-### Что подтверждает локальный пример
+- Apple silicon Mac. The injected component is currently built for **arm64e**.
+- Target system: **macOS 27.2.1+**. The build declares macOS 26.0 as its deployment minimum; that is not a compatibility guarantee for every earlier release.
+- Recent Xcode or Command Line Tools with Swift and a macOS SDK containing the required AppKit/Liquid Glass APIs.
+- Administrator access to install the Finder component.
+- The current injection method requires **SIP disabled** and the **`-arm64e_preview_abi` boot argument**. The installer does not configure these prerequisites.
 
-В [английской локализации TotalFinder](<example/TotalFinder settings fix/TotalFinder.bundle/Contents/Resources/en.lproj/TotalFinder.strings>) есть отдельные команды `New Tab`, `Toggle Dual Mode` и `Switch Active Panel`. Текст настройки связывает отключение модуля вкладок с отключением Dual Mode. Рядом лежит [ресурс настроек вкладок](<example/TotalFinder settings fix/TotalFinder.bundle/Contents/Resources/TabsPreferences.nib>). Эти файлы подтверждают названия и связь функций исторического продукта. BinaryAge описывает ⌘U как объединение соседних вкладок с сохранением обеих панелей инструментов, а ⌥Tab как выбор активной области. У каждой стороны сохраняется поведение отдельного окна Finder. [Описание Dual Mode](https://totalfinder.binaryage.com/dual-mode)
+Disabling SIP reduces system protection. This experimental integration is intended for a development/test setup where those requirements are understood. Finderium is not an Apple-supported Finder Sync extension and is not distributed as a notarized app.
 
-Анализ Finder 27.2.1 (сборка 26B131, REA + дизассемблер) подтверждает внутреннюю структуру: `TBrowserWindow` → `TBrowserWindowController` → `TBrowserContentViewController` → `TBrowserContainerController` (одна область) → `TBrowserSplitViewController`. Вкладки обслуживает `NSWindowTabGroup`: `TBrowserWindowController` держит `_tabbedWindowsObserver` и `tabbedWindowsDidChange`. Это даёт строке вкладок публичную опору, а Dual Mode — существующие представления Finder без создания своих браузеров. [Возможности Finder Sync](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html)
+## Build and install
 
-## 2. Вкладки и сочетания клавиш
+Clone or download the repository, then run from its root:
 
-| Действие | Сочетание по умолчанию | План |
-| --- | --- | --- |
-| Включить / выключить Dual Mode | ⌘U | Объединить вкладки в пару или вернуть две обычные вкладки |
-| Сменить активную область | ⌥Tab | Переключить фокус между областями в Dual Mode |
-| Новая вкладка | ⌘T | Использовать штатную команду Finder |
-| Закрыть вкладку | ⌘W | Не менять штатное поведение; проверить закрытие последней вкладки |
-| Следующая / предыдущая | ⌃Tab / ⌃⇧Tab | Использовать штатный механизм либо сопоставить с доступными командами Finder |
-| Перейти к вкладке 1–8 / последней | ⌘1…⌘8 / ⌘9 | Профиль Chrome по выбору пользователя: ⌘1…⌘4 конфликтуют со штатными режимами просмотра Finder |
-| Открыть последнюю закрытую | ⌘⇧T | Восстановить URL обычной папки; не обещать восстановление поисковых вкладок |
-| Вырезать / вставить файлы | ⌘X / ⌘V | При выделении файлов ⌘X помечает их для перемещения; ⌘V выполняет штатную команду Finder «Переместить объект сюда» (⌥⌘V) |
-| Копировать / вставить | ⌘C / ⌘V | Оставить штатное копирование при отсутствии активной операции перемещения |
-| Отменить | ⌘Z | Сохранить штатную отмену Finder, где она доступна |
-
-Chrome-подобные функции по этапам: видимая активная вкладка, «+», закрытие, переход с клавиатуры и Dual Mode в MVP; затем перетаскивание для сортировки, перенос вкладки между окнами и закрепление вкладок. Перенос и закрепление выпускаем только если поведение можно воспроизвести без расхождения со штатным состоянием Finder. Не восстанавливаем окна и вкладки автоматически без соответствующей настройки.
-
-**Безопасное перемещение.** ⌘X выполняет штатное копирование выделенных файлов в буфер Finder и помечает именно эту новую запись для однократного перемещения через ⌘V. Сами файлы до вставки остаются на месте. В строке меню появляется значок ножниц и количество вырезанных файлов. Отображения вырезанного файла с доступным Accessibility URL приглушаются; в виде списка сереют имя и значок. При сбросе намерения исходная непрозрачность восстанавливается. Состояние «вырезано» привязывается к буферу обмена и сбрасывается, если его содержимое сменилось, Finder перезапустился или функция выключена. Если штатная команда копирования недоступна или не записала файлы в буфер, намерение перемещения не создаётся. Если команда перемещения недоступна в папке назначения, ⌘V не заменяется копированием: намерение сохраняется для другой папки. Escape, ⌘C, штатное ⌥⌘V и выключение функции сбрасывают намерение. После отправки штатной команды перемещения намерение израсходовано, в том числе при отмене диалога Finder; для новой попытки снова нажмите ⌘X. Конфликты имён, защищённые папки и перенос между томами обрабатывает Finder; Finderium не подменяет системные диалоги и не подтверждает их. Если штатный путь окажется ненадёжным, оставляем ⌘C → ⌥⌘V вместо собственной реализации перемещения.
-
-**Область действия.** Дополнительные сочетания работают только в окне папки активного Finder. Не перехватываем ввод при переименовании, поиске, редактировании текста, в системном диалоге или другом приложении. Если распознать фокус не удалось, событие передаётся системе. Горячие клавиши отключаются в настройках по отдельности. Клавиатурный обработчик не сохраняет ввод и не запрашивает разрешения до включения функции, которой они нужны.
-
-### Контекстное меню
-
-Планируем команды «Вырезать», «Копировать» и «Вставить» для файлов и папок. Меню и клавиши используют одно состояние перемещения: можно выбрать «Вырезать» в одной области, сменить фокус и нажать ⌘V в другой. «Копировать» отменяет прежнюю отметку перемещения. Вставка передаёт операцию Finder, включая разрешение конфликтов и отмену. До включения меню проверяем, что поддерживаемый API сообщает выделение и папку назначения для конкретного щелчка. [Контекстные меню TotalFinder](https://totalfinder.binaryage.com/menus)
-
-Подменю «Скопировать путь» помещает в буфер текст. POSIX сохраняет исходное имя, файловый URL кодирует специальные символы, а формат Terminal экранирует путь как один аргумент для поддерживаемой оболочки, включая пробелы, кавычки и символы подстановки. UNC доступен только для сетевого объекта с известными сервером и общей папкой. Для локального файла пункт UNC скрыт. Windows и HFS — дополнительные форматы при наличии пользовательского сценария и проверяемого преобразования.
-
-### Оформление и настройки просмотра
-
-Liquid Glass остаётся основой оформления Finderium. После проверки интеграции пользователь сможет отдельно включить компактную строку вкладок, цветные иконки боковой панели и подсветку элементов по существующим тегам Finder. Компактная строка должна сохранять различимость активной вкладки и доступ к её кнопкам. Подсветка сохраняет теги файла. Индикатор копирования в Dock — кандидат только при наличии надёжного публичного источника прогресса, завершения и отмены штатной операции. [Настройки TotalFinder](https://totalfinder.binaryage.com/tweaks) · [Цветные метки](https://totalfinder.binaryage.com/colored-labels) · [История версий](https://totalfinder.binaryage.com/changelog.html)
-
-Для показа скрытых файлов используем штатное переключение Finder. Для режима «Папки сверху» при сортировке по имени используем существующую настройку Finder. Для других сортировок это кандидат: требуется проверить, что внутри групп папок и файлов сохраняется выбранный порядок. Finderium запоминает собственные параметры между запусками и учитывает последующие изменения в Finder. При первом запуске настройки системы сохраняются, любое изменение через Finderium требует явного выбора пользователя. [Папки сверху в TotalFinder и Finder](https://totalfinder.binaryage.com/folders-on-top)
-
-## 3. Архитектура
-
-- **FinderiumApp** (`Sources/FinderiumApp`): AppKit, меню в строке меню, окно настроек на Liquid Glass. Статус установки, установка и удаление через скрипты с правами администратора.
-- **FinderiumCore** (`Sources/FinderiumCore`): таблица сочетаний, форматы путей, общие ключи настроек. Покрыта тестами.
-- **FinderiumInjector** (`Tweak/FinderiumInjector.m`): osax, грузит бандл в Finder.
-- **FinderiumTweak** (`Tweak/FinderiumTweak.m`): перехват окон Finder, локальный монитор клавиатуры, ⌘X/⌘C/⌘V, история закрытых папок.
-- **FinderiumTabStrip** (`Tweak/FinderiumTabStrip.m`): строка вкладок Chrome на `NSWindowTabGroup` в верхней строке заголовка. Общий материал Liquid Glass берётся у системного заголовка; активная вкладка соединяется с панелью ниже, без отдельных стеклянных кнопок.
-- **FinderiumDualMode** (`Tweak/FinderiumDualMode.m`): перенос views браузерных контейнеров в две области ниже общего заголовка; корневые contentView окон сохраняются. Выбор активного native-контейнера, ⌥Tab и восстановление по повторному ⌘U. В текущем прототипе нужны две соседние вкладки и ширина окна от 960 точек; приёмка внутри Finder остаётся обязательной.
-- **Хранение:** настройки в домене `com.finderium.shared`, состояние перемещения только в памяти процесса Finder, история закрытых вкладок только в памяти. Без телеметрии и сети.
-
-## 4. Порядок реализации
-
-1. **Проверка осуществимости:** создать одно тестовое окно Finder с несколькими папками. На 27.2.1 проверить чтение вкладок, активацию по индексу, реакцию на закрытие/перестановку, различение фокуса списка и текстового поля. Зафиксировать результаты и доступные штатные команды. Отдельно проверить ⌘X → ⌘V в двух вкладках и при выключенных разрешениях. До прохождения этой проверки не строить собственную панель.
-2. **Прототип управления штатными вкладками:** собрать Swift-проект, внедрить FinderBridge и ShortcutRouter, сделать открытие/закрытие/переключение штатных вкладок и восстановление последней закрытой папки. Добавить проверенный сценарий вырезания, настройки и выключатель.
-3. **Liquid Glass и управление вкладками:** реализовать визуальную часть только после проверки поведения панели; затем добавить сортировку и остальные возможности, прошедшие тесты. Подготовить иконку из согласованных ресурсов.
-4. **Меню и настройки просмотра.** На целевой macOS проверить область действия контекстного меню, форматы путей и штатные переключатели просмотра. После проверки интеграции окна оценить опции оформления по отдельности. Включать в выпуск только возможности, прошедшие свои проверки.
-5. **Стабилизация и выпуск:** проверить на 27.2.1 и доступном более новом выпуске, подписать Developer ID, включить Hardened Runtime, нотарифицировать сборку. Проверить чистую установку, запуск без разрешений и полное выключение Finderium без изменения штатного Finder.
-
-**Инструменты:** Swift, AppKit, SwiftUI; Xcode 27.2 или совместимая более новая версия после проверки SDK. Минимальную версию приложения задаём по фактической поддержке SDK: если Xcode разрешает только 27.2 как deployment target, отдельно проверяем ограничение запуска до 27.2.1 и тестируем на 27.2.1. Apple Silicon в первом релизе; Intel не заявляем без отдельной проверки.
-
-## 5. Приёмка MVP
-
-- [ ] Finderium не заменяет Finder: папки открываются в штатном Finder даже без запущенного Finderium, и после выхода поведение полностью штатное.
-- [ ] Два окна с несколькими вкладками управляются независимо. После закрытия вкладки ⌘⇧T возвращает обычную папку, если она ещё доступна.
-- [ ] Chrome-профиль включается явно. При выключенном профиле ⌘1…⌘4 работают как раньше.
-- [ ] ⌘X → ⌘V перемещает тестовые файлы между вкладками; ⌘C → ⌘V копирует. Смена содержимого буфера, отмена конфликта и отказ в доступе не приводят к непредвиденным операциям.
-- [ ] Переименование, поиск, диалоги и другие приложения не теряют свои сочетания. Без разрешений или при неизвестном состоянии Finderium передаёт события macOS.
-- [ ] Возврат из сна, перезапуск Finder и отзыв разрешений не оставляют осиротевшую панель и не блокируют работу Finder. При несовместимой версии отключаются только затронутые функции.
-- [ ] Chrome-подобная строка Liquid Glass находится в заголовке штатного окна Finder, а две области по ⌘U отображаются внутри того же окна. Два соседних окна и отдельное приложение приёмку не проходят.
-- [ ] Области независимо меняют папки, режим просмотра и выделение. ⌥Tab меняет активную область; повторное ⌘U сохраняет обе папки как вкладки. Штатный перенос и отмена проверяются на тестовых файлах.
-- [ ] Переключение между окнами, Spaces и полноэкранным режимом не нарушает состояние пары.
-
-- [ ] На целевой версии macOS открыть папки A и B в соседних вкладках одного окна. После ⌘U проверить, что число окон Finder осталось прежним и обе области принадлежат исходному окну. Перейти в подпапку A, затем через ⌥Tab выбрать файл в B. Проверить путь, выделение и историю каждой стороны после переключения на третью вкладку и обратно. После повторного ⌘U обе текущие папки доступны как обычные вкладки.
-- [ ] Зафиксировать версию macOS, публичную точку интеграции и результат проверки со штатной защитой. Пока размещение двух областей и строки вкладок в одном окне не подтверждено, этап проверки осуществимости остаётся открытым.
-
-### Приёмка дополнительных возможностей
-
-- [ ] Между областями одного окна проверить «Вырезать» → ⌘V и ⌘C → «Вставить». В первом случае Finder перемещает файл, во втором сохраняет оригинал. Отмена конфликта оставляет оба исходных файла на месте.
-- [ ] Для имени с пробелом, кавычкой и знаком доллара проверить точность POSIX, обратное преобразование URL и передачу пути одним буквальным аргументом в Terminal. Проверить UNC на известной сетевой папке и отсутствие этого формата для локального файла.
-- [ ] После перезапуска сохраняются выбранные параметры. Переключение скрытых файлов и сортировки совпадает с состоянием Finder. Цветные метки сохраняют исходные теги, а компактные вкладки и цветные иконки оставляют активный элемент различимым.
-- [ ] Если индикатор Dock входит в выпуск, сверить его с длительным копированием в Finder, включая завершение и отмену.
-
-## Документация Apple
-
-- [Finder Sync: поддерживаемые точки расширения](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html)
-- [Штатные сочетания Finder, включая перемещение из буфера](https://support.apple.com/en-us/102650)
-- [macOS 27.2.1](https://developer.apple.com/news/releases/?id=11092026d)
-- [Примечания к Xcode 27.2](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_2-release-notes)
-
-
-## Запуск
-
-```bash
-./scripts/build-tweak.sh          # Finderium.bundle и Finderium.osax, arm64e
-sudo ./scripts/install.sh         # копирует в /Library и перезапускает Finder
-swift run Finderium               # меню Finderium и настройки
+```sh
+./scripts/build-app.sh
+open build/Finderium.app
 ```
 
-Для самостоятельного приложения выполните `./scripts/build-app.sh` и откройте `build/Finderium.app`. Внутри приложения находятся расширение и скрипты его установки; после копирования `.app` исходный проект для установки не требуется. Сборка подписана adhoc для локального использования, без нотарификации.
+In the menu bar app, open settings and choose **Install/Update extension**, then start the service. Installation requests administrator privileges and restarts Finder. The settings interface is currently primarily in Russian.
 
-Меню в верхней панели содержит `Start service`, `Stop service`, `Settings`, `Exit`. `Start service` включает расширение и при необходимости посылает Apple-событие загрузки в Finder. `Stop service` разбирает Dual Mode, возвращает штатное оформление Finder, отключает перехват сочетаний и сбрасывает намерение перемещения файлов. Код bundle остаётся загруженным, но функции отключены; перезапуск Finder и пароль для Start/Stop не нужны. `Exit` ожидает подтверждения остановки и закрывает приложение. Остановка сохраняется между запусками; автозапуск при входе в macOS не добавляется.
+The build script creates a self-contained, locally signed app at `build/Finderium.app`, including its installer and Finder components. It recreates the `build/` directory on each build.
 
-`Settings` открывает окно Liquid Glass с переключателями ⌘X/⌘V, ⌘U, выбора вкладок по номерам и оформления вкладок. Изменения сохраняются в `com.finderium.shared` и сразу передаются Finder. Выключение вкладок или Dual Mode восстанавливает открытые пары. Закрытие окна настроек оставляет приложение в строке меню.
+For installation directly from a source checkout after building:
 
-Уже установленное расширение версии 1.11 необходимо один раз обновить до 1.12 через `sudo ./scripts/install.sh` либо кнопку «Обновить расширение». Только новая версия умеет подтверждать Start/Stop. Признак загрузки и подтверждение сервиса — файл `/tmp/finderium.status` с pid текущего Finder и `service=0/1`. При перезапуске Finder включённый сервис подключается повторно. Для первой загрузки из приложения macOS может запросить разрешение управления Finder.
+```sh
+sudo ./scripts/install.sh
+```
 
-Проверки:
+The installed components are:
 
-- `swift build` собирает приложение и ядро.
-- `swift run FinderiumCoreTests` проверяет логику сочетаний, вкладок и путей (9 сценариев).
-- `swift run Finderium --check` выводит статус и завершает процесс.
-- `./scripts/test-cut-paste.sh` проверяет ⌘X/⌘V через модель штатных команд и отдельный тестовый буфер: несколько файлов, русскую раскладку, смену буфера, однократность, отмену, приглушение и переиспользование ячеек, восстановление непрозрачности, текстовый фокус и отключение функции. Перемещение в настоящем Finder проверяется отдельно.
-- `./scripts/test-dual.sh` проверяет компоновку и восстановление Dual Mode в AppKit с модельными Finder-контроллерами; независимую навигацию и файловые операции в самом Finder нужно проверять отдельно.
-- `./scripts/test-chrome.sh` проверяет компоновку в настоящих окнах AppKit без внедрения в Finder: отсутствие наложений и двойной строки, темы, изменение размера, прокрутку 20 вкладок и восстановление оформления. Снимки заголовка сохраняются в `build/chrome-tests/`. Эти проверки не заменяют приёмку в процессе Finder.
-- `log stream --predicate 'process == "Finder"' --level debug` показывает журнал твика.
+- `/Library/Application Support/Finderium/Finderium.bundle`
+- `/Library/ScriptingAdditions/Finderium.osax`
 
-Удаление: `sudo ./scripts/uninstall.sh`.
+Finder.app on disk is left intact. The bundle is loaded into the running Finder process through the scripting addition.
 
+## Keyboard shortcuts
 
-### Дизайн Finder и вкладок (1.22)
+| Shortcut | Action |
+| --- | --- |
+| Command-T | New Finder tab |
+| Command-W | Close the current tab using Finder's native behavior |
+| Control-Tab / Control-Shift-Tab | Next / previous tab |
+| Command-Shift-T | Reopen a closed folder tab |
+| Command-U | Combine neighboring tabs into Dual Mode, or split the current pair |
+| Option-Tab | Switch the active pane in Dual Mode |
+| Command-X / Command-V | Mark selected files for a move / move them through Finder |
+| Escape | Clear the pending cut state |
+| Command-1 through Command-9 | Optional tab-number navigation; Command-9 selects the last tab |
 
-Каталог цветов находится в `Resources/Finderium-palettes.json`. Это единый источник
-17 референсных палитр. `python3 scripts/generate-palettes.py` создаёт общий каталог
-Objective-C и список тем Swift; `--check` проверяет, что они актуальны. Обычная сборка
-расширения запускает генератор автоматически. Chromium остаётся системным вариантом.
-Старые идентификаторы тем сохранены: Glacier → Blue Glass, Pearl → Frosted Light,
-Obsidian → Graphite Dark, Candy → Pastel Prism, Mist → Minimal Light,
-Aurora → Neon Aurora, Twilight → Violet Glass Dark, Spectrum → Color Accent Dark.
-Оставшиеся девять палитр добавлены под именами из JSON.
+Tab-number shortcuts are opt-in because they replace Finder's standard view-mode shortcuts. Enhanced shortcuts are scoped to Finder folder windows and yield to text fields and dialogs.
 
-Строка вкладок начинается сразу после кнопок окна. «Дизайн вкладок» задаёт только
-форму: Chromium, Компактные, Капсулы, Скошенные или Скруглённые.
-«Цвет вкладок» отдельно выбирает палитру. При первом запуске новой версии старая
-форма переносится из прежней темы; последующая смена цвета её не меняет.
-Общими остаются одинаковые отступы,
-шрифт 12 pt, иконки 16 pt и кнопки закрытия 18 pt. Цвет активной вкладки плавно
-переходит из `Active tab` в цвет `Toolbar` текущей темы Finder. На соединении нет
-горизонтальной линии. Наведение и выбор анимируются, с учётом Reduce Motion.
-Перетаскивание меняет порядок настоящих окон в `NSWindowTabGroup`, сохраняет их
-идентичность и выбранную вкладку; соседние вкладки перемещаются плавно.
-На краях переполненной строки доступна прокрутка при перетаскивании.
+## Disable or uninstall
 
-«Дизайн Finder» задаёт палитру окна и вкладок, затем «Цвет вкладок» можно изменить отдельно. Форма вкладок при этом сохраняется.
-Настройка «Цветовая маркировка вкладок» выключена по умолчанию и добавляет тонкую
-цветную метку папки, без окрашивания всего тела вкладки.
+**Stop service** disables Finderium's features and restores the native layout while leaving the components installed. **Uninstall extension** removes them and restarts Finder.
 
-По умолчанию файловая область имеет **непрозрачный** цвет `Content`.
-Переключатель «Liquid Glass» включает размытие под областью файлов.
-«Прозрачный фон» работает независимо и показывает ползунок 0–100%:
-0% — плотный фон, 100% — полностью прозрачный фон (содержимое и выделение остаются видимыми).
-«Окрашивать область файлов» независимо включает мягкий градиент темы.
-Оба режима можно сочетать. Reduce Transparency отключает прозрачность. Системные материалы,
-Liquid Glass кнопок Finder, фокус, выделение и исходные контроллеры сохраняются.
-Sidebar получает только слабую тонировку, его строки/материал не изменяются.
-Расположение под общей верхней панелью определяет AppKit; отрицательные insets
-и искусственные области над sidebar больше не используются.
+From a source checkout:
 
-Между файлами рисуются линии в один физический пиксель. Выделение сохраняется;
-после последнего файла и в пустой области линий нет. Chromium/Stop восстанавливает
-исходные цвета таблиц, прокрутки и строк, удаляя только элементы Finderium.
-Отсутствующие цвета временных строк сохраняются через `NSNull`, что предотвращает
-обнаруженный ранее вылет при создании вкладки.
+```sh
+sudo ./scripts/uninstall.sh
+```
 
-`test-chrome.sh` проверяет палитры, непрозрачный список, симметрию вкладок,
-общую верхнюю строку, цветные метки, переход наведения, перестановку нативных окон,
-строки без цвета, новую вкладку, overflow и восстановление оформления.
-Снимки AppKit-окон сохраняются в `build/chrome-tests` через WindowServer.
-Приёмка в реальном Finder на разных режимах представления остаётся отдельной проверкой.
+## Development and verification
 
-Иконка приложения собирается из актуального `icon/icon.png` в `Finderium.icns`
-со стандартными и Retina-размерами. В строке меню используется отдельный монохромный знак.
+```sh
+swift build
+swift run FinderiumCoreTests
+python3 scripts/generate-palettes.py --check
+./scripts/test-chrome.sh
+./scripts/test-dual.sh
+FINDERIUM_TEST_ALTERNATIVE=1 ./scripts/test-dual.sh
+./scripts/test-cut-paste.sh
+```
+
+The integration tests use real AppKit windows in a separate test process and preference domain. They cover tab geometry and reordering, new-tab dispatch, appearance changes, sidebar paint boundaries, transparency, rendered tint colors, dual-pane restoration, keyboard handling, and cut/paste behavior. They do not inject into Finder or require administrator access. Passing these tests does not replace checking the installed extension in Finder.
+
+| Path | Purpose |
+| --- | --- |
+| `Sources/FinderiumApp/` | Menu bar app, settings, and installation controls |
+| `Sources/FinderiumCore/` | Shared settings and core logic |
+| `Tweak/` | Finder integration, native panes, tabs, and appearance renderers |
+| `Resources/Finderium-palettes.json` | Shared palette source |
+| `scripts/` | Build, installation, palette generation, and test commands |
+| `Tests/` | Core and AppKit integration tests |
+| `icon/` | App artwork |
+
+To edit the palette catalog, update `Resources/Finderium-palettes.json` and run `python3 scripts/generate-palettes.py`. The build also runs the generator automatically.
+
+When reporting a problem, include the macOS and Finder versions, Finderium version, selected appearance and tab shape, Liquid Glass/transparency settings, and whether Dual Mode was active. A screenshot and clear reproduction steps are especially useful for visual issues.

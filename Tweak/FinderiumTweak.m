@@ -1,4 +1,5 @@
 #import "FinderiumTweak.h"
+#import "FinderiumAlternativeDesign.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
@@ -135,6 +136,9 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
+    if ([self.role isEqual:@"Toolbar"] && FIFlag(@"toolbarTintEnabled",NO)) {
+        FIDrawModernToolbarTint(self.window,self.bounds); return;
+    }
     NSColor *color = FIWindowPalette(self.window, self.theme, self.role ?: @"Content");
     if ([self.role isEqual:@"Content"] && FIFlag(@"contentTintEnabled",NO)) {
         NSColor *rgb=[color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -260,11 +264,11 @@ static BOOL FIContainsFileView(NSView *document) {
     return NO;
 }
 
-static void FIApplyWindowDesign(NSWindow *window) {
+static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
     static char stateKey;
     FinderiumDesignState *state = objc_getAssociatedObject(window, &stateKey);
     NSString *theme = FIDesign(@"finderDesign");
-    if (!FIFlag(@"serviceEnabled", YES) || ([theme isEqualToString:@"chromium"] && !FIFlag(@"liquidGlassEnabled",NO) && !FIFlag(@"contentTintEnabled",NO) && !FITransparentBackground())) {
+    if (!enabled || !FIFlag(@"serviceEnabled", YES) || ([theme isEqualToString:@"chromium"] && !FIFlag(@"liquidGlassEnabled",NO) && !FIFlag(@"contentTintEnabled",NO) && !FITransparentBackground())) {
         if (state) {
             window.appearance = state.appearance;
             window.backgroundColor = state.windowBackground;
@@ -424,12 +428,37 @@ static void FIApplyWindowDesign(NSWindow *window) {
     }
 }
 
+// Restore the outgoing renderer before the other captures the native state.
+static void FIApplyWindowDesign(NSWindow *window) {
+    if (FIAlternativeAppearance()) {
+        FIApplyCurrentWindowDesign(window,NO);
+        FIApplyAlternativeWindowDesign(window,YES);
+    } else {
+        FIApplyAlternativeWindowDesign(window,NO);
+        FIApplyCurrentWindowDesign(window,YES);
+    }
+}
+
 #pragma mark - Tab strip
 
 @interface FinderiumToolbarBackdrop : NSView
 @end
 @implementation FinderiumToolbarBackdrop
 - (void)drawRect:(NSRect)dirtyRect {
+    if (FIAlternativeAppearance()) {
+
+    NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:[NSColor.blackColor colorWithAlphaComponent:0.03]
+        endingColor:[NSColor.whiteColor colorWithAlphaComponent:0.08]];
+    [sheen drawInRect:self.bounds angle:90];
+    [[NSColor.separatorColor colorWithAlphaComponent:0.65] setStroke];
+    NSBezierPath *line = [NSBezierPath bezierPath];
+    [line moveToPoint:NSMakePoint(0,0.5)];
+    [line lineToPoint:NSMakePoint(NSWidth(self.bounds),0.5)];
+    line.lineWidth = 0.5;
+    [line stroke];
+        return;
+    }
+    if (FIFlag(@"toolbarTintEnabled",NO)) { FIDrawModernToolbarTint(self.window,self.bounds); return; }
     [FIChromeColor(self.window) setFill];
     NSRectFill(self.bounds);
 }
@@ -861,6 +890,8 @@ void FIAttachTabStrip(NSWindow *window) {
         [controllers addObjectsFromArray:controller.childViewControllers];
     }
     NSSplitView *sidebarSplit = nil;
+    CGFloat sidebarEdge=0;
+    CGFloat sidebarRight=NSWidth(window.frame);
     CGFloat leading = 12.0;
     for (NSNumber *type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:type.integerValue];
@@ -878,7 +909,9 @@ void FIAttachTabStrip(NSWindow *window) {
         NSRect rect = [sidebar convertRect:sidebar.bounds toView:nil];
         if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0) continue;
         // A sidebar in the right half of Dual Mode must not shift the whole row.
+        if (FIAlternativeAppearance() && NSMinX(rect)>NSWidth(window.frame)/2) sidebarRight=MIN(sidebarRight,NSMinX(rect));
         if (NSMinX(rect) > NSMinX(window.contentLayoutRect) + 1.0) continue;
+        if (FIAlternativeAppearance()) { leading=MAX(leading,NSMaxX(rect)); sidebarEdge=MAX(sidebarEdge,NSMaxX(rect)); }
         for (NSView *ancestor = sidebar.superview; ancestor; ancestor = ancestor.superview) {
             if ([ancestor isKindOfClass:NSSplitView.class]) { sidebarSplit = (NSSplitView *)ancestor; break; }
         }
@@ -907,7 +940,8 @@ void FIAttachTabStrip(NSWindow *window) {
     }
     NSButton *close=[window standardWindowButton:NSWindowCloseButton];
     NSView *buttonParent=close.superview;
-    if (buttonParent) {
+    if (chrome.trafficBackdrop) chrome.trafficBackdrop.hidden=FIAlternativeAppearance();
+    if (buttonParent && !FIAlternativeAppearance()) {
         if (!chrome.trafficBackdrop) chrome.trafficBackdrop=[[FinderiumTrafficBackdrop alloc] initWithFrame:NSZeroRect];
         NSView *firstButton=close;
         for (NSView *child in buttonParent.subviews)
@@ -935,8 +969,8 @@ void FIAttachTabStrip(NSWindow *window) {
             if (chrome.toolbarBackdrop.superview != view)
                 [view addSubview:chrome.toolbarBackdrop positioned:NSWindowBelow relativeTo:nil];
             NSRect panel = view.bounds;
-            CGFloat right = NSMaxX(panel);
-            CGFloat left = NSMinX(panel);
+            CGFloat right = FIAlternativeAppearance() ? MIN(NSMaxX(panel),[view convertPoint:NSMakePoint(sidebarRight,0) fromView:nil].x) : NSMaxX(panel);
+            CGFloat left = FIAlternativeAppearance() ? [view convertPoint:NSMakePoint(sidebarEdge,0) fromView:nil].x : NSMinX(panel);
             panel.origin.x = MAX(NSMinX(panel), MIN(right,left));
             panel.size.width = MAX(0,right - NSMinX(panel));
             chrome.toolbarBackdrop.frame = panel;
@@ -945,6 +979,8 @@ void FIAttachTabStrip(NSWindow *window) {
         }
         [headerViews addObjectsFromArray:view.subviews];
     }
+    [window.contentView.superview layoutSubtreeIfNeeded];
+    chrome.toolbarBackdrop.needsDisplay=YES;
     FIApplyWindowDesign(window);
     [chrome.strip refresh];
     chrome.updating = NO;
@@ -1100,7 +1136,7 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 
 static void FIWriteServiceStatus(void) {
     NSWindow *window = FIActiveFolderWindow();
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.22 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.29 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
         getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(),
         (unsigned long)(window ? FITabWindows(window).count : 0),
         window ? [FinderiumDualMode isDualForWindow:window] : NO,

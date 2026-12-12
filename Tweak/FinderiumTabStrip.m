@@ -1,4 +1,5 @@
 #import "FinderiumTweak.h"
+#import "FinderiumAlternativeDesign.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -6,7 +7,7 @@
 /// native Finder toolbar. Individual tabs are not separate glass buttons.
 static const CGFloat FITabPreferredWidth = 210.0;
 static const CGFloat FITabMinimumWidth = 112.0;
-static const CGFloat FITabOverlap = 16.0;
+static CGFloat FITabOverlap(void) { return FIAlternativeAppearance() ? 12 : 16; }
 
 static NSImage *FISymbol(NSString *name, CGFloat size) {
     NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
@@ -18,6 +19,11 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @end
 @implementation FinderiumTabBackdrop
 - (void)drawRect:(NSRect)dirtyRect {
+    if (FIAlternativeAppearance()) {
+        NSRect rail=self.bounds; rail.size.height=MIN(2,NSHeight(rail));
+        NSGradient *shade=[[NSGradient alloc] initWithStartingColor:[NSColor.separatorColor colorWithAlphaComponent:.22] endingColor:NSColor.clearColor];
+        [shade drawInRect:rail angle:90]; return;
+    }
     [FIWindowPalette(self.window, FIDesign(@"tabDesign"), @"Tab strip") setFill];
     NSRectFill(self.bounds);
 }
@@ -166,9 +172,23 @@ static NSColor *FITextOnColor(NSColor *background) {
 - (void)updateAppearanceAnimated:(BOOL)animated {
     if (!self.fillLayer) return;
     NSString *theme=FIDesign(@"tabDesign");
+    BOOL alternative=FIAlternativeAppearance();
+    self.fillLayer.hidden=alternative; self.edgeLayer.hidden=alternative;
+    if (alternative) {
+        BOOL dark=[theme isEqual:@"chromium"] ? [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua] : FIAlternativeDesignDark(theme);
+        NSColor *text=dark ? NSColor.whiteColor : NSColor.blackColor;
+        self.label.textColor=self.secondLabel.textColor=[text colorWithAlphaComponent:self.selected ? 1 : .78];
+        self.closeButton.contentTintColor=self.label.textColor;
+        self.markerLayer.hidden=YES; self.pairDivider.hidden=YES;
+        return;
+    }
     NSColor *strip=FIWindowPalette(self.window,theme,@"Tab strip");
     NSColor *top=self.selected ? FIWindowPalette(self.window,theme,@"Active tab") : strip;
-    NSColor *bottom=self.selected ? FIChromeColor(self.window) : strip;
+    NSRect windowRect=[self convertRect:self.bounds toView:nil];
+    NSColor *toolbar=FIModernToolbarTintColor(self.window,NSMidX(windowRect)/MAX(1,NSWidth(self.window.frame)));
+    if (self.selected && [theme isEqual:@"chromium"] && FIFlag(@"toolbarTintEnabled",NO))
+        top=[toolbar blendedColorWithFraction:.12 ofColor:NSColor.whiteColor];
+    NSColor *bottom=self.selected ? toolbar : strip;
     if (self.hovered && !self.selected) top=bottom=[strip blendedColorWithFraction:.16 ofColor:FIWindowPalette(self.window,theme,@"Active tab")];
     NSArray *colors=@[(__bridge id)top.CGColor,(__bridge id)bottom.CGColor];
     if (![self.fillLayer.colors isEqual:colors]) {
@@ -198,7 +218,10 @@ static NSColor *FITextOnColor(NSColor *background) {
     self.markerLayer.strokeColor=FIDesignAccent(theme,identity%17).CGColor;
 }
 
-- (void)drawRect:(NSRect)dirtyRect { [self updateAppearanceAnimated:NO]; }
+- (void)drawRect:(NSRect)dirtyRect {
+    [self updateAppearanceAnimated:NO];
+    if (FIAlternativeAppearance()) FIDrawAlternativeTab(self,FIDesign(@"tabDesign"),self.selected,self.hovered,self.paired,[self tabOutline],(NSUInteger)MAX(0,self.closeButton.tag));
+}
 
 - (void)layout {
     [super layout];
@@ -371,7 +394,7 @@ static NSColor *FITextOnColor(NSColor *background) {
     }
     for (FinderiumTabView *tab in self.tabs) if (![ordered containsObject:tab]) [tab removeFromSuperview];
     self.tabs=ordered;
-    self.plusButton.contentTintColor=FITextOnColor(FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip"));
+    self.plusButton.contentTintColor=FIAlternativeAppearance() ? NSColor.labelColor : FITextOnColor(FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip"));
     self.backdrop.needsDisplay=YES;
     FinderiumTabView *active = nil;
     for (NSUInteger i = 0; i < windows.count; i++) {
@@ -417,8 +440,8 @@ static NSColor *FITextOnColor(NSColor *background) {
     CGFloat units = 0;
     for (FinderiumTabView *tab in self.tabs) units += tab.paired ? 2 : 1;
     CGFloat width = count ? MIN(preferred, MAX(FITabMinimumWidth,
-        (available + FITabOverlap * (count - 1)) / units)) : 0;
-    CGFloat total = count ? units * width - FITabOverlap * (count - 1) : 0;
+        (available + FITabOverlap() * (count - 1)) / units)) : 0;
+    CGFloat total = count ? units * width - FITabOverlap() * (count - 1) : 0;
     CGFloat viewport = MIN(total, available);
     self.scrollView.frame = NSMakeRect(0, 0, viewport, height);
     self.tabContainer.frame = NSMakeRect(0, 0, total, height);
@@ -435,7 +458,7 @@ static NSColor *FITextOnColor(NSColor *background) {
                 } completionHandler:nil];
             } else self.tabs[i].frame=frame;
         }
-        x += tabWidth - FITabOverlap;
+        x += tabWidth - FITabOverlap();
         [self.tabs[i] setNeedsLayout:YES];
     }
     self.plusButton.frame = NSMakeRect(viewport + 3, MAX(0, (height - 28) / 2), 28, 28);
@@ -479,7 +502,7 @@ static NSColor *FITextOnColor(NSColor *background) {
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
     [FinderiumDualMode refreshAll];
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.22 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.29 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
         getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
         [FinderiumDualMode layoutReportForWindow:host]];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];

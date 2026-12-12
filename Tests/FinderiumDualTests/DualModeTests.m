@@ -182,8 +182,15 @@ int main(void) {
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app finishLaunching];
+        BOOL alternative=NSProcessInfo.processInfo.environment[@"FINDERIUM_TEST_ALTERNATIVE"].boolValue;
+        CFPreferencesSetAppValue(CFSTR("alternativeAppearanceEnabled"),alternative ? kCFBooleanTrue : kCFBooleanFalse,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CFPreferencesSetAppValue(CFSTR("serviceEnabled"),kCFBooleanTrue,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("obsidian"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
         NSArray<FITestBrowserWindowController *> *controllers = @[MakeWindow(@"A"), MakeWindow(@"B"), MakeWindow(@"C")];
         NSWindow *host = controllers[0].window, *second = controllers[1].window, *third = controllers[2].window;
+        // Finder can retain an opaque base color resolved under a previous dark theme.
+        if (alternative) host.backgroundColor=[NSColor colorWithSRGBRed:.04 green:.04 blue:.12 alpha:1];
         FITestBrowserContent *a = (FITestBrowserContent *)host.contentViewController;
         FITestBrowserContent *b = (FITestBrowserContent *)second.contentViewController;
         FITestBrowserContainer *left = a.browserContainerController, *right = b.browserContainerController;
@@ -203,6 +210,38 @@ int main(void) {
             Check(host.contentView == hostRoot && second.contentView == secondRoot, @"Dual mode replaced a window contentView");
             Check(host.tabGroup.windows.count == 2, @"Pairing changed unrelated tabs");
             Check([FinderiumDualMode isBorrowedWindow:second], @"Guest window not marked as borrowed");
+            if (alternative) {
+                Settle();
+                CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("candy"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("candy"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                CFPreferencesSetAppValue(CFSTR("liquidGlassEnabled"),kCFBooleanFalse,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                CFPreferencesSetAppValue(CFSTR("clearGlassEnabled"),kCFBooleanFalse,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences(); Settle(); FIAttachTabStrip(host); Settle();
+                NSColor *background=[host.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                Check(background.redComponent>.6 && background.greenComponent>.6 && background.blueComponent>.8,@"Candy Dual Mode retains a dark base behind the left header");
+                Check(left.sidebarSplitViewController.splitViewItems.firstObject.viewController.view.additionalSafeAreaInsets.top>=0,@"Candy Dual Mode introduced a negative sidebar inset");
+                NSView *nativeLeft=left.sidebarSplitViewController.splitViewItems.firstObject.viewController.view;
+                NSView *nativeRight=right.sidebarSplitViewController.splitViewItems.firstObject.viewController.view;
+                NSRect leftColumn=[nativeLeft convertRect:nativeLeft.bounds toView:nil];
+                NSRect rightColumn=[nativeRight convertRect:nativeRight.bounds toView:nil];
+                NSMutableArray<NSView *> *paintViews=[NSMutableArray arrayWithObject:host.contentView.superview];
+                while (paintViews.count) {
+                    NSView *view=paintViews.lastObject; [paintViews removeLastObject];
+                    NSString *name=NSStringFromClass(view.class);
+                    if (([name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumAlternativeWindowGlass"] || [name isEqual:@"FinderiumToolbarBackdrop"]) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
+                        NSRect paint=[view convertRect:view.bounds toView:nil];
+                        Check(NSMinX(paint)>=NSMaxX(leftColumn)-.5 && NSMaxX(paint)<=NSMinX(rightColumn)+.5,@"Dual Mode central paint overlaps a native sidebar column");
+                    }
+                    [paintViews addObjectsFromArray:view.subviews];
+                }
+                NSString *path=NSProcessInfo.processInfo.environment[@"FINDERIUM_DUAL_SNAPSHOT"];
+                if (path.length) {
+                    NSTask *capture=[NSTask new];
+                    capture.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+                    capture.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)host.windowNumber],path];
+                    [capture launchAndReturnError:NULL]; [capture waitUntilExit];
+                }
+            }
             Geometry(host, left.view, right.view);
             Check([[FinderiumDualMode pairedTabTitlesForWindow:host] isEqualToArray:@[@"A",@"B"]], @"Paired tab loses one folder title");
             FIAttachTabStrip(host);

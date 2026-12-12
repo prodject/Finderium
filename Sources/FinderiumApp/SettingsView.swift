@@ -31,6 +31,9 @@ final class SettingsViewController: NSViewController {
     private let uninstallButton = NSButton()
     private var designs: [String: NSPopUpButton] = [:]
     private var shapePopup: NSPopUpButton?
+    private var toolbarTintRow: NSStackView?
+    private var toolbarTintSlider: NSSlider?
+    private var toolbarTintLabel: NSTextField?
     private var transparencyRow: NSStackView?
     private var transparencySlider: NSSlider?
     private var transparencyLabel: NSTextField?
@@ -119,6 +122,8 @@ final class SettingsViewController: NSViewController {
 
         let tabs = vertical(spacing: 0)
         addSectionTitle("Вкладки", to: tabs)
+        addToggle("Использовать альтернативный вид", detail: "Прежние материалы, градиенты и свечение. Форму вкладок и прозрачность можно менять.", key: FinderiumDefaults.alternativeAppearance, to: tabs)
+        addSeparator(to: tabs)
         addDesign("Дизайн Finder", key: FinderiumDefaults.finderDesign, to: tabs)
         addSeparator(to: tabs)
         addShape(to: tabs)
@@ -130,6 +135,9 @@ final class SettingsViewController: NSViewController {
         addSeparator(to: tabs)
         addToggle("Прозрачный фон", detail: "Включает прозрачность области файлов независимо от Liquid Glass.", key: FinderiumDefaults.clearGlass, to: tabs)
         addTransparency(to: tabs)
+        addSeparator(to: tabs)
+        addToggle("Окрашивать панель инструментов", detail: "Цветной градиент выбранной темы в обычном режиме.", key: FinderiumDefaults.toolbarTint, to: tabs)
+        addToolbarTintIntensity(to: tabs)
         addSeparator(to: tabs)
         addToggle("Окрашивать область файлов", detail: "Мягкий цветной градиент выбранной темы. Работает и без прозрачности.", key: FinderiumDefaults.contentTint, to: tabs)
         addSeparator(to: tabs)
@@ -289,6 +297,26 @@ final class SettingsViewController: NSViewController {
         FinderiumDefaults.setTransparency(Int(sender.doubleValue.rounded()))
         refresh()
     }
+    private func addToolbarTintIntensity(to stack: NSStackView) {
+        let slider = NSSlider(value: Double(FinderiumDefaults.toolbarTintIntensity), minValue: 0, maxValue: 100,
+            target: self, action: #selector(toolbarTintChanged(_:)))
+        slider.isContinuous = false
+        slider.setAccessibilityLabel("Интенсивность окраски панели инструментов в процентах")
+        let value = label("", size: 12, secondary: true)
+        value.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let row = NSStackView(views: [label("Интенсивность цвета", size: 12), slider, value])
+        row.spacing = 12
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        toolbarTintRow = row
+        toolbarTintSlider = slider
+        toolbarTintLabel = value
+    }
+    @objc private func toolbarTintChanged(_ sender: NSSlider) {
+        FinderiumDefaults.setToolbarTintIntensity(Int(sender.doubleValue.rounded()))
+        refresh()
+    }
     private func addDesign(_ title: String, key: String, to stack: NSStackView) {
         let popup = NSPopUpButton()
         popup.addItems(withTitles: FinderiumDesign.allCases.map(\.title))
@@ -309,6 +337,18 @@ final class SettingsViewController: NSViewController {
         refresh()
     }
     private func refresh() {
+        let alternative = FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
+        shapePopup?.isEnabled = true
+        switches[FinderiumDefaults.toolbarTint]?.isEnabled = !alternative
+        toolbarTintRow?.isHidden = alternative || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
+        toolbarTintSlider?.integerValue = FinderiumDefaults.toolbarTintIntensity
+        toolbarTintLabel?.stringValue = "\(FinderiumDefaults.toolbarTintIntensity)%"
+        transparencySlider?.isEnabled = true
+        switches[FinderiumDefaults.liquidGlass]?.isEnabled = true
+        switches[FinderiumDefaults.clearGlass]?.isEnabled = true
+        for key in [FinderiumDefaults.contentTint, FinderiumDefaults.tabColors] {
+            switches[key]?.isEnabled = !alternative
+        }
         shapePopup?.selectItem(at: FinderiumTabShape.allCases.firstIndex(of: FinderiumDefaults.shape) ?? 0)
         transparencyRow?.isHidden = !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
         transparencySlider?.integerValue = FinderiumDefaults.transparency

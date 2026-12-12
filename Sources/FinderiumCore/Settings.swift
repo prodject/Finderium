@@ -25,8 +25,11 @@ public enum FinderiumTabShape: String, CaseIterable {
 }
 
 public enum FinderiumDefaults {
+    public static let alternativeAppearance = "alternativeAppearanceEnabled"
     public static let liquidGlass = "liquidGlassEnabled"
     public static let clearGlass = "clearGlassEnabled"
+    public static let toolbarTint = "toolbarTintEnabled"
+    public static let toolbarTintPercent = "toolbarTintPercent"
     public static let contentTint = "contentTintEnabled"
     public static let tabColors = "tabColorsEnabled"
     public static let tabShape = "tabShape"
@@ -55,6 +58,13 @@ public enum FinderiumDefaults {
     public static var transparency: Int {
         let value = defaults().object(forKey: transparencyPercent) as? NSNumber
         return min(100, max(0, value?.intValue ?? 60))
+    }
+    public static var toolbarTintIntensity: Int {
+        let value = defaults().object(forKey: toolbarTintPercent) as? NSNumber
+        return min(100, max(0, value?.intValue ?? 60))
+    }
+    public static func setToolbarTintIntensity(_ percent: Int) {
+        setValue(min(100, max(0, percent)), for: toolbarTintPercent)
     }
     public static func setShape(_ shape: FinderiumTabShape) {
         setValue(shape.rawValue, for: tabShape)
@@ -92,9 +102,12 @@ public enum FinderiumDefaults {
             store.synchronize()
         }
         store.register(defaults: [
+            alternativeAppearance: false,
             liquidGlass: false,
             clearGlass: false,
             transparencyPercent: 60,
+            toolbarTint: false,
+            toolbarTintPercent: 60,
             contentTint: false,
             tabColors: false,
             service: true,

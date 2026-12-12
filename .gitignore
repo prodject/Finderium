@@ -26,3 +26,7 @@ xcuserdata/
 !.env.example
 !.env.sample
 !.env.template
+
+# Local planning and release notes
+/TASK.MD
+/RELEASE.MD

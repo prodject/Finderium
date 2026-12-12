@@ -146,6 +146,18 @@ static FinderiumTabStrip *Strip(NSWindow *window) {
 }
 @end
 
+// A native sidebar may contain an opaque background above its material.
+@interface FITestSidebarBackground : NSView
+@end
+@implementation FITestSidebarBackground
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)drawRect:(NSRect)dirtyRect {
+    [[NSColor colorWithWhite:.6 alpha:1] setFill]; NSRectFill(self.bounds);
+    [NSColor.blackColor setFill]; NSRectFill(NSMakeRect(20,20,10,10));
+    [NSColor.whiteColor setFill]; NSRectFill(NSMakeRect(40,20,10,10));
+}
+@end
+
 static void AddSidebar(NSWindow *window) {
     NSViewController *sidebar = [NSViewController new];
     NSVisualEffectView *material = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0,0,200,400)];
@@ -196,6 +208,28 @@ static void AddSidebar(NSWindow *window) {
     [split addSplitViewItem:[NSSplitViewItem splitViewItemWithViewController:content]];
     window.contentViewController = split;
 }
+static void VerifyAlternativeSidebarPainting(NSWindow *window) {
+    NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
+    NSView *sidebar=split.splitViewItems.firstObject.viewController.view;
+    NSRect sidebarRect=[sidebar convertRect:sidebar.bounds toView:nil];
+    Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative mode changed native sidebar insets");
+    Check(Find(sidebar,@"FinderiumAlternativeDesignSurface")==nil,@"Alternative mode added a paint surface inside the native sidebar");
+    NSView *tint=Find(sidebar,@"FinderiumSidebarTint");
+    Check(tint!=nil && [tint hitTest:NSMakePoint(2,2)]==nil,@"Sidebar tint is missing or intercepts native input");
+    NSRect tintRect=[tint convertRect:tint.bounds toView:nil];
+    Check(NSContainsRect(NSInsetRect(sidebarRect,-.5,-.5),tintRect),@"Sidebar tint extends outside its native sidebar");
+    NSMutableArray<NSView *> *views=[NSMutableArray arrayWithObject:window.contentView.superview];
+    while (views.count) {
+        NSView *view=views.lastObject; [views removeLastObject];
+        NSString *name=NSStringFromClass(view.class);
+        if (([name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumAlternativeWindowGlass"]) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
+            NSRect world=[view convertRect:view.bounds toView:nil];
+            Check(NSMinX(world)>=NSMaxX(sidebarRect)-.5,@"Central theme paint overlaps the left sidebar column");
+        }
+        [views addObjectsFromArray:view.subviews];
+    }
+}
+
 static void VerifyGeometry(NSWindow *window) {
     NSRect original=window.frame;
     NSUInteger writes=[(FISharedToolbar *)window.toolbar persistenceWrites];
@@ -272,6 +306,8 @@ int main(int argc, const char *argv[]) {
         NSString *output = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NSToolbar Configuration FinderiumRegression.SharedBrowser"];
+        SetFlag(@"toolbarTintEnabled",NO);
+        SetFlag(@"alternativeAppearanceEnabled",NO);
         SetFlag(@"serviceEnabled", YES);
         SetFlag(@"tabsEnabled", YES);
         SetFlag(@"hideNativeTabBar", YES);
@@ -327,7 +363,48 @@ int main(int argc, const char *argv[]) {
                 NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)-4,NSMaxY(rail)-3));
                 NSColor *right=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)+2,NSMaxY(rail)-3));
                 Check(ColorDifference(left,right)<.03,@"Traffic lights have a different rail background");
+                SetFlag(@"toolbarTintEnabled",YES);
+                CFPreferencesSetAppValue(CFSTR("toolbarTintPercent"),(__bridge CFNumberRef)@100,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences(); Settle();
+                NSString *tinted=[theme isEqual:NSAppearanceNameAqua] ? @"chromium-light-toolbar.png" : @"chromium-dark-toolbar.png";
+                Snapshot(host,tinted,output);
+                NSColor *toolbar=SampleBackground(host,[output stringByAppendingPathComponent:tinted],NSMakePoint(500,320));
+                CGFloat luminance=toolbar.redComponent*.2126+toolbar.greenComponent*.7152+toolbar.blueComponent*.0722;
+                BOOL dark=[theme isEqual:NSAppearanceNameDarkAqua];
+                Check(dark ? luminance<.4 : luminance>.6,@"Chromium toolbar tint uses a palette from the opposite appearance");
+                NSView *activeTab=[[Strip(host) valueForKey:@"tabs"] firstObject];
+                CAGradientLayer *activeFill=[activeTab valueForKey:@"fillLayer"];
+                NSColor *activeBottom=[[NSColor colorWithCGColor:(__bridge CGColorRef)activeFill.colors.lastObject] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+                CGFloat bottomLight=activeBottom.redComponent*.2126+activeBottom.greenComponent*.7152+activeBottom.blueComponent*.0722;
+                Check(dark ? bottomLight<.4 : bottomLight>.6,@"Chromium active tab uses a palette from the opposite appearance");
+                SetFlag(@"toolbarTintEnabled",NO); FIApplyPreferences(); Settle();
             }
+            // Check the paint boundary before the lengthy palette/snapshot scenarios.
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("obsidian"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            SetFlag(@"alternativeAppearanceEnabled",YES);
+            FIApplyPreferences(); Settle();
+            VerifyAlternativeSidebarPainting(host);
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("candy"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            NSView *nativeSidebar=((NSSplitViewController *)host.contentViewController).splitViewItems.firstObject.viewController.view;
+            NSView *sidebarTint=Find(nativeSidebar,@"FinderiumSidebarTint");
+            FITestSidebarBackground *opaqueBackground=[[FITestSidebarBackground alloc] initWithFrame:sidebarTint.superview.bounds];
+            opaqueBackground.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+            NSView *firstNativeItem=nil;
+            for (NSView *child in nativeSidebar.subviews) if ([child.identifier isEqualToString:@"sidebarFirstItem"]) firstNativeItem=child;
+            [nativeSidebar addSubview:opaqueBackground positioned:NSWindowBelow relativeTo:firstNativeItem];
+            FIApplyPreferences(); Settle();
+            Snapshot(host,@"sidebar-candy-opaque-background.png",output);
+            NSPoint sample=[nativeSidebar convertPoint:NSMakePoint(80,60) toView:nil];
+            NSColor *color=SampleBackground(host,[output stringByAppendingPathComponent:@"sidebar-candy-opaque-background.png"],sample);
+            CGFloat chroma=MAX(color.redComponent,MAX(color.greenComponent,color.blueComponent))-MIN(color.redComponent,MIN(color.greenComponent,color.blueComponent));
+            Check(chroma>.05,@"Opaque native sidebar background hides the theme tint");
+            NSColor *black=SampleBackground(host,[output stringByAppendingPathComponent:@"sidebar-candy-opaque-background.png"],[nativeSidebar convertPoint:NSMakePoint(25,25) toView:nil]);
+            NSColor *white=SampleBackground(host,[output stringByAppendingPathComponent:@"sidebar-candy-opaque-background.png"],[nativeSidebar convertPoint:NSMakePoint(45,25) toView:nil]);
+            Check(MAX(black.redComponent,MAX(black.greenComponent,black.blueComponent))<.05 && MIN(white.redComponent,MIN(white.greenComponent,white.blueComponent))>.95,@"Sidebar tint reduces native text contrast");
+            [opaqueBackground removeFromSuperview];
+            SetFlag(@"alternativeAppearanceEnabled",NO);
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences(); Settle();
             NSAppearance *originalAppearance = host.appearance;
             BOOL originalOpaque = host.opaque;
             NSColor *originalWindowBackground = host.backgroundColor;
@@ -511,6 +588,121 @@ int main(int argc, const char *argv[]) {
             FIApplyPreferences();
             Check([FIDesign(@"finderDesign") isEqual:finderBefore] && [fileTable.backgroundColor isEqual:contentBefore],@"Tab override changed Finder design/content");
             Check([host.appearance.name isEqualToString:FIDesignDark(finderBefore) ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua],@"Tab override changed window appearance");
+            NSString *toolbarFinder=[FIDesign(@"finderDesign") copy];
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("candy"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            SetFlag(@"toolbarTintEnabled",YES);
+            FIApplyPreferences(); Settle();
+            NSColor *toolbarFileColor=fileTable.backgroundColor;
+            CGFloat previousDifference=-1;
+            NSColor *zeroTint=nil;
+            for (NSNumber *percent in @[@0,@50,@100]) {
+                CFPreferencesSetAppValue(CFSTR("toolbarTintPercent"),(__bridge CFNumberRef)percent,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences(); Settle();
+                NSString *shot=[NSString stringWithFormat:@"toolbar-tint-%@.png",percent];
+                Snapshot(host,shot,output);
+                NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(30,320));
+                NSColor *right=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(970,320));
+                CGFloat difference=ColorDifference(left,right);
+                if (percent.intValue==0) { zeroTint=left; Check(difference<.03,@"0% toolbar tint is not flat"); }
+                else Check(difference>previousDifference+.04,@"Toolbar color intensity did not change the rendered gradient");
+                previousDifference=difference;
+                Check([fileTable.backgroundColor isEqual:toolbarFileColor],@"Toolbar tint changed the file-area background");
+            }
+            SetFlag(@"toolbarTintEnabled",NO); FIApplyPreferences(); Settle();
+            Snapshot(host,@"toolbar-tint-disabled.png",output);
+            Check(ColorDifference(zeroTint,SampleBackground(host,[output stringByAppendingPathComponent:@"toolbar-tint-disabled.png"],NSMakePoint(30,320)))<.03,@"Toolbar tint did not restore its original color");
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)toolbarFinder,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences(); Settle();
+            // reloadData above cleared the fixture selection; start this scenario with a real selection.
+            [fileTable selectRowIndexes:originalSelection byExtendingSelection:NO];
+            SetFlag(@"liquidGlassEnabled",YES);
+            // The historical renderer is reversible and does not overwrite modern preferences.
+            NSString *alternativeFinder=[FIDesign(@"finderDesign") copy];
+            NSString *alternativeTab=[FIDesign(@"tabDesign") copy];
+            NSString *alternativeShape=[FITabShape() copy];
+            NSRect alternativeFrame=host.frame;
+            NSView *alternativeContentRoot=host.contentView;
+            for (NSString *design in @[@"chromium",@"glacier",@"pearl",@"obsidian",@"candy",@"mist",@"aurora",@"twilight",@"spectrum"]) {
+                for (NSString *key in @[@"finderDesign",@"tabDesign"])
+                    CFPreferencesSetAppValue((__bridge CFStringRef)key,(__bridge CFStringRef)design,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                SetFlag(@"alternativeAppearanceEnabled",YES);
+                FIApplyPreferences(); Settle(); FIAttachTabStrip(host); Settle();
+                NSRect rail=[Strip(host) convertRect:Strip(host).bounds toView:nil];
+                NSView *sidebar=((NSSplitViewController *)host.contentViewController).splitViewItems.firstObject.viewController.view;
+                NSRect sidebarRect=[sidebar convertRect:sidebar.bounds toView:nil];
+                Check(fabs(NSMinX(rail)-NSMaxX(sidebarRect))<1,@"Alternative rail does not start after the sidebar like 5327fd1");
+                Check(Find(host.contentView.superview,@"FinderiumDesignSurface")==nil,@"Modern and alternative surfaces are active together");
+                BOOL custom=![design isEqual:@"chromium"];
+                Check((Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")!=nil)==custom,@"Historical tint was not installed");
+                if (custom) {
+                    Check(Find(host.contentView.superview,@"FinderiumAlternativeDesignRim")!=nil,@"Historical glow was not installed");
+                    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
+                        Check(Find(host.contentView.superview,@"FinderiumAlternativeWindowGlass")!=nil && !host.opaque && !fileScroll.drawsBackground,@"Historical glass is obscured");
+                }
+                NSView *tab=[[Strip(host) valueForKey:@"tabs"] firstObject];
+                Check(((CALayer *)[tab valueForKey:@"fillLayer"]).hidden,@"Modern tab fill hides the alternative paint");
+                Check([fileTable.selectedRowIndexes isEqual:originalSelection] && host.tabGroup.windows.count==4,[NSString stringWithFormat:@"Appearance %@ changed selection %@ -> %@ or tab count %lu",design,originalSelection,fileTable.selectedRowIndexes,(unsigned long)host.tabGroup.windows.count]);
+                Check(NSEqualRects(host.frame,alternativeFrame) && host.contentView==alternativeContentRoot,@"Appearance switch rebuilt/resized the native window");
+                Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative appearance changed native sidebar spacing");
+                if (custom) VerifyAlternativeSidebarPainting(host);
+                NSView *firstItem=nil;
+                for (NSView *child in sidebar.subviews) if ([child.identifier isEqualToString:@"sidebarFirstItem"]) firstItem=child;
+                if (firstItem) {
+                    NSRect item=[firstItem convertRect:firstItem.bounds toView:nil];
+                    NSButton *close=[host standardWindowButton:NSWindowCloseButton];
+                    NSRect buttons=[close convertRect:close.bounds toView:nil];
+                    Check(NSMaxY(item)<=NSMinY(buttons)-4,@"First sidebar row overlaps window controls");
+                }
+                Snapshot(host,[@"alternative-" stringByAppendingFormat:@"%@.png",design],output);
+                SetFlag(@"alternativeAppearanceEnabled",NO);
+                FIApplyPreferences(); Settle(); VerifyGeometry(host);
+                Check(Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")==nil &&
+                    Find(host.contentView.superview,@"FinderiumAlternativeWindowGlass")==nil &&
+                    Find(host.contentView.superview,@"FinderiumAlternativeDesignRim")==nil && Find(host.contentView.superview,@"FinderiumSidebarTint")==nil,@"Alternative renderer was not removed");
+                Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative sidebar inset leaked into modern mode");
+                Check(!((CALayer *)[tab valueForKey:@"fillLayer"]).hidden,@"Modern tab fill was not restored");
+                Check([FITabShape() isEqual:alternativeShape],@"Alternative appearance overwrote the chosen tab shape");
+            }
+            // Glass and the opacity control remain independent in the alternative renderer.
+            SetFlag(@"alternativeAppearanceEnabled",YES);
+            SetFlag(@"clearGlassEnabled",YES);
+            for (NSString *shape in @[@"chromium",@"compact",@"capsule",@"slanted",@"rounded"]) {
+                CFPreferencesSetAppValue(CFSTR("tabShape"),(__bridge CFStringRef)shape,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences(); Settle();
+                Check([FITabShape() isEqual:shape],@"Alternative mode ignored the selected tab shape");
+                Snapshot(host,[@"alternative-shape-" stringByAppendingFormat:@"%@.png",shape],output);
+            }
+            CFPreferencesSetAppValue(CFSTR("tabShape"),(__bridge CFStringRef)alternativeShape,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            for (NSNumber *glass in @[@NO,@YES]) {
+                SetFlag(@"liquidGlassEnabled",glass.boolValue);
+                CGFloat previousAlpha=2;
+                for (NSNumber *percent in @[@0,@25,@60,@100]) {
+                    CFPreferencesSetAppValue(CFSTR("transparencyPercent"),(__bridge CFNumberRef)percent,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                    FIApplyPreferences(); Settle();
+                    NSView *effect=Find(host.contentView.superview,@"FinderiumAlternativeWindowGlass");
+                    BOOL allowed=!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+                    Check((effect!=nil)==(glass.boolValue && allowed),@"Liquid Glass switch is ignored in alternative mode");
+                    NSString *shot=[NSString stringWithFormat:@"alternative-glass-%d-transparency-%@.png",glass.boolValue,percent];
+                    Snapshot(host,shot,output);
+                    CGFloat alpha=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(900,200)).alphaComponent;
+                    if (allowed) {
+                        Check(alpha<=previousAlpha+.02,@"Alternative transparency is not monotonic");
+                        if (percent.intValue==0) Check(alpha>.95,@"Alternative 0% transparency is not opaque");
+                        if (percent.intValue==100) Check(alpha<.05,@"Alternative 100% transparency is still opaque");
+                    }
+                    previousAlpha=alpha;
+                }
+            }
+            SetFlag(@"clearGlassEnabled",NO); SetFlag(@"liquidGlassEnabled",NO);
+            for (NSString *key in @[@"finderDesign",@"tabDesign"])
+                CFPreferencesSetAppValue((__bridge CFStringRef)key,(__bridge CFStringRef)([key isEqual:@"finderDesign"] ? alternativeFinder : alternativeTab),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            SetFlag(@"alternativeAppearanceEnabled",YES);
+            FIApplyPreferences(); Settle();
+            SetFlag(@"serviceEnabled",NO);
+            FIApplyPreferences(); Settle();
+            Check(Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")==nil && Find(host.contentView.superview,@"FinderiumAlternativeDesignRim")==nil,@"Stopping service left alternative surfaces behind");
+            SetFlag(@"serviceEnabled",YES); SetFlag(@"alternativeAppearanceEnabled",NO);
+            FIApplyPreferences(); Settle();
             SetFlag(@"serviceEnabled", NO);
             FIApplyPreferences();
             Check(host.appearance == originalAppearance, @"Stopping service did not restore original appearance");
@@ -572,6 +764,7 @@ int main(int argc, const char *argv[]) {
             file.submenu = fileMenu;
             [mainMenu addItem:file];
             NSApp.mainMenu = mainMenu;
+            SetFlag(@"alternativeAppearanceEnabled",YES);
             CFPreferencesSetAppValue(CFSTR("finderDesign"), CFSTR("obsidian"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
             CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
             FIAttachTabStrip(host);
@@ -594,6 +787,8 @@ int main(int argc, const char *argv[]) {
             newTab.enabled = NO;
             [(NSButton *)plus performClick:nil];
             Check(commands.calls == 1 && controller.factoryCalls == 0, @"Disabled New Tab command created a window");
+            SetFlag(@"alternativeAppearanceEnabled",NO);
+            FIApplyPreferences(); Settle();
             NSApp.mainMenu = nil;
             CFPreferencesSetAppValue(CFSTR("finderDesign"), CFSTR("chromium"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
             CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
