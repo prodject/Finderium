@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Finderium",
-    platforms: [.macOS("26.0")],
+    platforms: [.macOS("27.2.1")],
     products: [.executable(name: "Finderium", targets: ["FinderiumApp"])],
     targets: [
         .target(name: "FinderiumCore"),
