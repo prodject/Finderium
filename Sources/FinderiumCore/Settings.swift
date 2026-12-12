@@ -8,10 +8,10 @@ public enum FinderiumTabShape: String, CaseIterable {
     public var title: String {
         switch self {
         case .chromium: return "Chromium"
-        case .compact: return "Компактные"
-        case .capsule: return "Капсулы"
-        case .slanted: return "Скошенные"
-        case .rounded: return "Скруглённые"
+        case .compact: return L("Компактные")
+        case .capsule: return L("Капсулы")
+        case .slanted: return L("Скошенные")
+        case .rounded: return L("Скруглённые")
         }
     }
     public static func legacy(_ design: FinderiumDesign) -> Self {

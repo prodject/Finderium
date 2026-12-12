@@ -120,8 +120,8 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     _closeButton = [NSButton buttonWithImage:FISymbol(@"xmark", 9) target:nil action:nil];
     _closeButton.bordered = NO;
     _closeButton.imageScaling = NSImageScaleProportionallyDown;
-    _closeButton.toolTip = @"Закрыть вкладку";
-    [_closeButton setAccessibilityLabel:@"Закрыть вкладку"];
+    _closeButton.toolTip = FIText(@"Close tab", @"Закрыть вкладку");
+    [_closeButton setAccessibilityLabel:FIText(@"Close tab", @"Закрыть вкладку")];
     [self addSubview:_closeButton];
     return self;
 }
@@ -333,7 +333,7 @@ static NSColor *FITextOnColor(NSColor *background) {
     _tabs = [NSMutableArray array];
     self.autoresizingMask = NSViewNotSizable;
     [self setAccessibilityRole:NSAccessibilityTabGroupRole];
-    [self setAccessibilityLabel:@"Вкладки Finder"];
+    [self setAccessibilityLabel:FIText(@"Finder tabs", @"Вкладки Finder")];
 
     _backdrop = [[FinderiumTabBackdrop alloc] initWithFrame:self.bounds];
     _backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -353,8 +353,8 @@ static NSColor *FITextOnColor(NSColor *background) {
     _plusButton = [NSButton buttonWithImage:FISymbol(@"plus", 15) target:self action:@selector(newTab:)];
     _plusButton.bordered = NO;
     _plusButton.contentTintColor = NSColor.labelColor;
-    _plusButton.toolTip = @"Новая вкладка (⌘T)";
-    [_plusButton setAccessibilityLabel:@"Новая вкладка"];
+    _plusButton.toolTip = FIText(@"New tab (⌘T)", @"Новая вкладка (⌘T)");
+    [_plusButton setAccessibilityLabel:FIText(@"New tab", @"Новая вкладка")];
     [self addSubview:_plusButton];
 
     __weak typeof(self) weakSelf = self;
@@ -378,6 +378,13 @@ static NSColor *FITextOnColor(NSColor *background) {
 }
 
 - (void)refresh {
+    [self setAccessibilityLabel:FIText(@"Finder tabs", @"Вкладки Finder")];
+    _plusButton.toolTip = FIText(@"New tab (⌘T)", @"Новая вкладка (⌘T)");
+    [_plusButton setAccessibilityLabel:FIText(@"New tab", @"Новая вкладка")];
+    for (FinderiumTabView *tab in _tabs) {
+        tab.closeButton.toolTip = FIText(@"Close tab", @"Закрыть вкладку");
+        [tab.closeButton setAccessibilityLabel:FIText(@"Close tab", @"Закрыть вкладку")];
+    }
     NSWindow *host = self.hostWindow;
     if (!host) return;
     NSArray<NSWindow *> *windows = [self tabWindows];
@@ -407,7 +414,7 @@ static NSColor *FITextOnColor(NSColor *background) {
         tab.secondIcon.hidden = !tab.paired;
         tab.label.stringValue = tab.paired ? pairTitles[0] : (window.title.length ? window.title : @"Finder");
         tab.secondLabel.stringValue = tab.paired ? pairTitles[1] : @"";
-        NSString *accessibleTitle = tab.paired ? [pairTitles componentsJoinedByString:@" и "] : tab.label.stringValue;
+        NSString *accessibleTitle = tab.paired ? [pairTitles componentsJoinedByString:FIText(@" and ", @" и ")] : tab.label.stringValue;
         tab.toolTip = window.representedURL.path ?: tab.label.stringValue;
         [tab setAccessibilityLabel:accessibleTitle];
         NSURL *url = window.representedURL;
@@ -502,8 +509,8 @@ static NSColor *FITextOnColor(NSColor *background) {
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
     [FinderiumDualMode refreshAll];
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.29 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
-        getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=%s build=%s service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+        getpid(), FINDERIUM_RELEASE_VERSION, FINDERIUM_RELEASE_BUILD, FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
         [FinderiumDualMode layoutReportForWindow:host]];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }

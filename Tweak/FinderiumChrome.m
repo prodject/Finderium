@@ -41,8 +41,8 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
         background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         [self addSubview:background];
 
-        NSButton *back = FIChromeButton(@"chevron.left", @"Назад", self, @selector(goBack:));
-        NSButton *forward = FIChromeButton(@"chevron.right", @"Вперёд", self, @selector(goForward:));
+        NSButton *back = FIChromeButton(@"chevron.left", FIText(@"Back", @"Назад"), self, @selector(goBack:));
+        NSButton *forward = FIChromeButton(@"chevron.right", FIText(@"Forward", @"Вперёд"), self, @selector(goForward:));
         _leftGroup = [NSStackView stackViewWithViews:@[back, forward]];
         _leftGroup.orientation = NSUserInterfaceLayoutOrientationHorizontal;
         _leftGroup.spacing = 2;
@@ -58,11 +58,11 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
                                              forOrientation:NSLayoutConstraintOrientationHorizontal];
         [self addSubview:_titleLabel];
 
-        NSButton *icons = FIChromeButton(@"square.grid.2x2", @"Значки", self, @selector(viewIcons:));
-        NSButton *list = FIChromeButton(@"list.bullet", @"Список", self, @selector(viewList:));
-        NSButton *columns = FIChromeButton(@"rectangle.split.3x1", @"Колонки", self, @selector(viewColumns:));
-        NSButton *gallery = FIChromeButton(@"rectangle.inset.filled", @"Галерея", self, @selector(viewGallery:));
-        NSButton *search = FIChromeButton(@"magnifyingglass", @"Поиск", self, @selector(search:));
+        NSButton *icons = FIChromeButton(@"square.grid.2x2", FIText(@"Icons", @"Значки"), self, @selector(viewIcons:));
+        NSButton *list = FIChromeButton(@"list.bullet", FIText(@"List", @"Список"), self, @selector(viewList:));
+        NSButton *columns = FIChromeButton(@"rectangle.split.3x1", FIText(@"Columns", @"Колонки"), self, @selector(viewColumns:));
+        NSButton *gallery = FIChromeButton(@"rectangle.inset.filled", FIText(@"Gallery", @"Галерея"), self, @selector(viewGallery:));
+        NSButton *search = FIChromeButton(@"magnifyingglass", FIText(@"Search", @"Поиск"), self, @selector(search:));
         _rightGroup = [NSStackView stackViewWithViews:@[icons, list, columns, gallery, search]];
         _rightGroup.orientation = NSUserInterfaceLayoutOrientationHorizontal;
         _rightGroup.spacing = 2;
@@ -84,6 +84,15 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
 }
 
 - (void)refresh {
+    NSArray *titles = @[FIText(@"Back", @"Назад"), FIText(@"Forward", @"Вперёд"),
+        FIText(@"Icons", @"Значки"), FIText(@"List", @"Список"), FIText(@"Columns", @"Колонки"),
+        FIText(@"Gallery", @"Галерея"), FIText(@"Search", @"Поиск")];
+    NSArray *buttons = [self.leftGroup.arrangedSubviews arrayByAddingObjectsFromArray:self.rightGroup.arrangedSubviews];
+    for (NSUInteger index = 0; index < MIN(titles.count, buttons.count); index++) {
+        NSButton *button = buttons[index];
+        button.toolTip = titles[index];
+        [button setAccessibilityLabel:titles[index]];
+    }
     NSWindow *host = self.hostWindow;
     if (!host) return;
     NSString *title = host.title.length ? host.title : @"Finder";

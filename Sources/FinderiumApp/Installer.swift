@@ -1,4 +1,5 @@
 import AppKit
+import FinderiumCore
 import Foundation
 import Darwin
 
@@ -12,8 +13,43 @@ enum Installer {
             && FileManager.default.fileExists(atPath: osaxBundle)
     }
 
+    private static func componentVersion(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let version = info["CFBundleVersion"] as? String else { return nil }
+        return version
+    }
+
+    static var installedExtensionVersion: String {
+        guard isInstalled else { return L("Not installed") }
+        let url = URL(fileURLWithPath: tweakBundle).appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: url),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return L("Unknown") }
+        let version = info["CFBundleShortVersionString"] as? String ?? L("Unknown")
+        let build = info["CFBundleVersion"] as? String ?? L("Unknown")
+        return "\(version) (\(build))"
+    }
+
+    static var extensionNeedsUpdate: Bool {
+        guard let resources = Bundle.main.resourceURL,
+              FileManager.default.fileExists(atPath: tweakBundle) || FileManager.default.fileExists(atPath: osaxBundle) else { return false }
+        let pairs = [("Finderium.bundle", tweakBundle), ("Finderium.osax", osaxBundle)]
+        let diskMismatch = pairs.contains { name, installed in
+            guard let bundled = componentVersion(resources.appendingPathComponent("build/\(name)")) else { return false }
+            return componentVersion(URL(fileURLWithPath: installed)) != bundled
+        }
+        if diskMismatch { return true }
+        // Disk files can be current while Finder still has an older image in memory.
+        guard injectionPid != nil,
+              let bundled = componentVersion(resources.appendingPathComponent("build/Finderium.bundle")),
+              let status = try? String(contentsOfFile: statusFile, encoding: .utf8) else { return false }
+        let loaded = status.split(whereSeparator: { $0.isWhitespace }).first(where: { $0.hasPrefix("build=") })
+        return loaded.map { String($0.dropFirst(6)) } != bundled
+    }
+
     static var sipDisabled: Bool {
-        (try? run("/usr/bin/csrutil", ["status"]))?.contains("disabled") ?? false
+        guard let status = try? run("/usr/bin/csrutil", ["status"]) else { return false }
+        return status.split(separator: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == "System Integrity Protection status: disabled." }
     }
 
     static var injectionPid: String? {
@@ -42,12 +78,12 @@ enum Installer {
 
     static var statusText: String {
         var lines: [String] = []
-        lines.append(sipDisabled ? "SIP выключен" : "SIP включён — инъекция не сработает")
-        lines.append(isInstalled ? "Файлы установлены" : "Не установлено")
+        lines.append(sipDisabled ? L("SIP выключен") : L("SIP включён — инъекция не сработает"))
+        lines.append(isInstalled ? L("Файлы установлены") : L("Не установлено"))
         if let pid = injectionPid {
-            lines.append("Твик активен в Finder (pid \(pid))")
+            lines.append("\(L("Extension active in Finder")) (pid \(pid))")
         } else if isInstalled {
-            lines.append("Твик найден, но не загружен")
+            lines.append(L("Твик найден, но не загружен"))
         }
         return lines.joined(separator: " · ")
     }
@@ -80,8 +116,8 @@ enum Installer {
             var error: NSDictionary?
             let script = NSAppleScript(source: source)
             script?.executeAndReturnError(&error)
-            let message = error.map { "Finder: \($0[NSAppleScript.errorBriefMessage] ?? "не удалось загрузить расширение")" }
-                ?? (script == nil ? "Не удалось создать команду запуска Finder" : nil)
+            let message = error.map { "Finder: \($0[NSAppleScript.errorBriefMessage] ?? L("Could not load the extension"))" }
+                ?? (script == nil ? L("Не удалось создать команду запуска Finder") : nil)
             DispatchQueue.main.async { completion(message) }
         }
     }
@@ -117,7 +153,7 @@ enum Installer {
 
     private static func runScript(_ name: String, completion: @escaping (String?) -> Void) {
         guard let path = scriptPath(name) else {
-            completion("Скрипт \(name) не найден")
+            completion("\(L("Script not found")): \(name)")
             return
         }
         let command = "/bin/bash '\(path.replacingOccurrences(of: "'", with: "'\\''"))'"
@@ -125,7 +161,7 @@ enum Installer {
         let source = "do shell script \"\(command.replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
         NSAppleScript(source: source)?.executeAndReturnError(&error)
         DispatchQueue.main.async {
-            completion(error == nil ? nil : "Установка отменена или прервана")
+            completion(error == nil ? nil : L("Установка отменена или прервана"))
         }
     }
 

@@ -50,17 +50,22 @@ final class MenuController: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
     private let statusLine = NSMenuItem()
-    private let startItem = NSMenuItem(title: "Start service", action: #selector(startService), keyEquivalent: "")
-    private let stopItem = NSMenuItem(title: "Stop service", action: #selector(stopService), keyEquivalent: "")
+    private let startItem = NSMenuItem(title: L("Start service"), action: #selector(startService), keyEquivalent: "")
+    private let stopItem = NSMenuItem(title: L("Stop service"), action: #selector(stopService), keyEquivalent: "")
     private let service = ServiceController()
     private var settingsController: SettingsWindowController?
     private var observer: NSObjectProtocol?
     private var exiting = false
+    private var languageObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         FinderiumDefaults.registerDefaults()
         if CommandLine.arguments.contains("--check") {
             print("Finderium: \(Installer.statusText)")
+            NSApp.terminate(nil)
+            return
+        }
+        guard StartupRequirements.allowLaunch() else {
             NSApp.terminate(nil)
             return
         }
@@ -86,15 +91,15 @@ final class MenuController: NSObject, NSApplicationDelegate {
         menu.addItem(startItem)
         menu.addItem(stopItem)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Settings", action: #selector(openSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "Exit", action: #selector(exitApp), keyEquivalent: "q").target = self
+        menu.addItem(withTitle: L("Settings"), action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: L("Exit"), action: #selector(exitApp), keyEquivalent: "q").target = self
         statusItem.menu = menu
         let mainMenu = NSMenu()
         let applicationItem = NSMenuItem()
         let applicationMenu = NSMenu(title: "Finderium")
-        applicationMenu.addItem(withTitle: "Settings", action: #selector(openSettings), keyEquivalent: ",").target = self
+        applicationMenu.addItem(withTitle: L("Settings"), action: #selector(openSettings), keyEquivalent: ",").target = self
         applicationMenu.addItem(.separator())
-        applicationMenu.addItem(withTitle: "Exit", action: #selector(exitApp), keyEquivalent: "q").target = self
+        applicationMenu.addItem(withTitle: L("Exit"), action: #selector(exitApp), keyEquivalent: "q").target = self
         applicationItem.submenu = applicationMenu
         mainMenu.addItem(applicationItem)
         NSApp.mainMenu = mainMenu
@@ -104,14 +109,56 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openSettings),
             name: Notification.Name("com.finderium.showSettings"), object: nil)
         refreshStatus()
-        service.begin()
+        languageObserver = NotificationCenter.default.addObserver(forName: Localization.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.localizeMenus()
+            self?.refreshStatus()
+        }
+        if CommandLine.arguments.contains("--resume-service") {
+            FinderiumDefaults.set(true, for: FinderiumDefaults.service)
+        }
+        if CommandLine.arguments.contains("--resume-login") { try? LoginItem.setEnabled(true) }
+        DispatchQueue.main.async { [weak self] in
+            self?.offerExtensionUpdate()
+            self?.service.begin()
+            AppUpdater.shared.begin()
+        }
         if CommandLine.arguments.contains("--settings") { openSettings() }
+    }
+
+    private func localizeMenus() {
+        func update(_ menu: NSMenu) {
+            for item in menu.items {
+                switch item.action {
+                case #selector(startService): item.title = L("Start service")
+                case #selector(stopService): item.title = L("Stop service")
+                case #selector(openSettings): item.title = L("Settings")
+                case #selector(exitApp): item.title = L("Exit")
+                default: break
+                }
+                if let submenu = item.submenu { update(submenu) }
+            }
+        }
+        update(menu)
+        if let mainMenu = NSApp.mainMenu { update(mainMenu) }
+    }
+
+    private func offerExtensionUpdate() {
+        guard Installer.extensionNeedsUpdate else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Update extension now?")
+        alert.informativeText = L("The bundled Finder extension differs from the installed version. Updating restarts Finder.")
+        alert.addButton(withTitle: L("Update"))
+        alert.addButton(withTitle: L("Later"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            openSettings()
+            (settingsController?.window?.contentViewController as? SettingsViewController)?.installExtension()
+        }
     }
 
     private func refreshStatus() {
         statusLine.title = service.statusText
         if service.pendingCutCount > 0 {
-            let cutIcon = NSImage(systemSymbolName: "scissors", accessibilityDescription: "Finderium: вырезанные файлы")
+            let cutIcon = NSImage(systemSymbolName: "scissors", accessibilityDescription: L("Finderium: cut files"))
             cutIcon?.isTemplate = true
             statusItem.button?.image = cutIcon
         } else {
@@ -149,6 +196,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.service.state != .stopped else { return }
             NSApp.reply(toApplicationShouldTerminate: false)
+            AppUpdater.shared.terminationCancelled()
             self.exiting = false
             self.refreshStatus()
         }

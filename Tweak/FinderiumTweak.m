@@ -1136,8 +1136,8 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 
 static void FIWriteServiceStatus(void) {
     NSWindow *window = FIActiveFolderWindow();
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.29 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
-        getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(),
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=%s build=%s service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+        getpid(), FINDERIUM_RELEASE_VERSION, FINDERIUM_RELEASE_BUILD, FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(),
         (unsigned long)(window ? FITabWindows(window).count : 0),
         window ? [FinderiumDualMode isDualForWindow:window] : NO,
         window ? FIWindowLayoutReport(window) : @"no folder window",

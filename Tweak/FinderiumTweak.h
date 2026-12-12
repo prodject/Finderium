@@ -1,12 +1,26 @@
 #import <Cocoa/Cocoa.h>
 #import "FinderiumPalettes.generated.h"
 
+#ifndef FINDERIUM_RELEASE_VERSION
+#define FINDERIUM_RELEASE_VERSION "development"
+#endif
+#ifndef FINDERIUM_RELEASE_BUILD
+#define FINDERIUM_RELEASE_BUILD "development"
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 /// Preferences domain. The app writes it, the tweak reads it.
 extern NSString *const FIFinderiumPreferencesSuite;
 /// Set by the tweak on every window event. The app reads it as install proof.
 extern NSString *const FIStatusPath;
+
+/// Finderium controls follow the app language; Finder's own UI keeps its system language.
+static inline NSString *FIText(NSString *english, NSString *russian) {
+    id language = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("appLanguage"),
+        (__bridge CFStringRef)FIFinderiumPreferencesSuite));
+    return [language isKindOfClass:NSString.class] && [language isEqualToString:@"ru"] ? russian : english;
+}
 
 static inline NSString *FIDesign(NSString *key) {
     id result = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,

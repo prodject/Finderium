@@ -1,19 +1,56 @@
 import AppKit
 import FinderiumCore
+import ServiceManagement
 
 final class SettingsWindowController: NSWindowController {
+    private var languageObserver: NSObjectProtocol?
+    deinit { if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) } }
+
     convenience init(service: ServiceController) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "Finderium Settings"
+        window.title = L("Finderium Settings")
         window.titlebarAppearsTransparent = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = NSAppearance(named: .darkAqua)
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 580, height: 620)
         window.contentViewController = SettingsViewController(service: service)
         window.center()
         self.init(window: window)
+        languageObserver = NotificationCenter.default.addObserver(forName: Localization.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.window?.title = L("Finderium Settings")
+            self?.window?.contentViewController = SettingsViewController(service: service)
+        }
+    }
+}
+
+/// The same behind-window HUD material used by the local-license reference apps.
+/// Keep the entire window translucent rather than lowering the opacity of its controls.
+private final class SettingsBackdrop: NSVisualEffectView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .hudWindow
+        blendingMode = .behindWindow
+        appearance = NSAppearance(named: .darkAqua)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateTransparency),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        updateTransparency()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateTransparency()
+    }
+    @objc private func updateTransparency() {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        state = reduced ? .inactive : .active
+        window?.isOpaque = reduced
+        window?.backgroundColor = reduced ? .windowBackgroundColor : .clear
     }
 }
 
@@ -40,6 +77,17 @@ final class SettingsViewController: NSViewController {
     private var switches: [String: NSSwitch] = [:]
     private var observers: [NSObjectProtocol] = []
     private var installing = false
+    private let generalPage = NSStackView()
+    private let tabsPage = NSStackView()
+    private let loginSwitch = NSSwitch()
+    private let automaticUpdates = NSButton(checkboxWithTitle: L("Automatically update"), target: nil, action: nil)
+    private let updateButton = NSButton()
+    private let updateLabel = NSTextField(wrappingLabelWithString: "")
+    private let languagePopup = NSPopUpButton()
+    private let loginApprovalButton = NSButton()
+    private let extensionVersionLabel = NSTextField(wrappingLabelWithString: "")
+    private static var selectedPage = 0
+    private var pagePicker: NSSegmentedControl?
 
     init(service: ServiceController) {
         self.service = service
@@ -49,10 +97,7 @@ final class SettingsViewController: NSViewController {
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     override func loadView() {
-        let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 620, height: 760))
-        background.material = .underWindowBackground
-        background.blendingMode = .behindWindow
-        background.state = .active
+        let background = SettingsBackdrop(frame: NSRect(x: 0, y: 0, width: 620, height: 760))
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -78,17 +123,34 @@ final class SettingsViewController: NSViewController {
         let header = NSStackView()
         header.orientation = .horizontal
         header.spacing = 14
-        let icon = NSImageView(image: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)!)
-        icon.contentTintColor = .controlAccentColor
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 32, weight: .medium)
-        icon.widthAnchor.constraint(equalToConstant: 46).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 46).isActive = true
+        let appIcon = Bundle.main.url(forResource: "Finderium", withExtension: "icns")
+            .flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
+        let icon = NSImageView()
+        icon.image = appIcon
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityLabel("Finderium")
+        icon.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 64).isActive = true
         let heading = vertical(spacing: 4)
         heading.addArrangedSubview(label("Finderium", size: 28, weight: .bold))
-        heading.addArrangedSubview(label("Ваш Finder. Больше возможностей.", size: 13, secondary: true))
+        heading.addArrangedSubview(label(L("Finder without limits"), size: 13, secondary: true))
         header.addArrangedSubview(icon)
         header.addArrangedSubview(heading)
-        stack.addArrangedSubview(header)
+        addCard(header, to: stack)
+
+        let picker = NSSegmentedControl(labels: [L("General"), L("Вкладки")], trackingMode: .selectOne,
+                                        target: self, action: #selector(pageChanged(_:)))
+        picker.selectedSegment = Self.selectedPage
+        pagePicker = picker
+        addCard(picker, to: stack)
+        for page in [generalPage, tabsPage] {
+            page.orientation = .vertical
+            page.alignment = .leading
+            page.spacing = 18
+            stack.addArrangedSubview(page)
+        }
+        generalPage.isHidden = Self.selectedPage != 0
+        tabsPage.isHidden = Self.selectedPage != 1
 
         let serviceRow = NSStackView()
         serviceRow.orientation = .horizontal
@@ -99,86 +161,172 @@ final class SettingsViewController: NSViewController {
         serviceDetail.textColor = .secondaryLabelColor
         serviceText.addArrangedSubview(serviceLabel)
         serviceText.addArrangedSubview(serviceDetail)
+        serviceDetail.widthAnchor.constraint(equalTo: serviceText.widthAnchor).isActive = true
         serviceRow.addArrangedSubview(serviceText)
         serviceRow.addArrangedSubview(NSView())
         serviceButton.target = self
         serviceButton.action = #selector(toggleService)
-        serviceButton.bezelStyle = .rounded
+        serviceButton.bezelStyle = .glass
         serviceButton.setContentHuggingPriority(.required, for: .horizontal)
         serviceRow.addArrangedSubview(serviceButton)
-        addCard(serviceRow, to: stack)
+        addCard(serviceRow, to: generalPage)
+
+        let preferences = vertical(spacing: 12)
+        loginSwitch.target = self
+        loginSwitch.action = #selector(loginChanged(_:))
+        loginSwitch.setAccessibilityLabel(L("Launch at login"))
+        preferences.addArrangedSubview(NSStackView(views: [label(L("Launch at login"), size: 13), NSView(), loginSwitch]))
+        loginApprovalButton.title = L("Open System Settings")
+        loginApprovalButton.target = self
+        loginApprovalButton.action = #selector(openLoginSettings)
+        preferences.addArrangedSubview(loginApprovalButton)
+        languagePopup.addItems(withTitles: AppLanguage.allCases.map(\.title))
+        languagePopup.selectItem(at: AppLanguage.allCases.firstIndex(of: Localization.language) ?? 0)
+        languagePopup.target = self
+        languagePopup.action = #selector(languageChanged(_:))
+        languagePopup.setAccessibilityLabel(L("App language"))
+        preferences.addArrangedSubview(NSStackView(views: [label(L("App language"), size: 13), NSView(), languagePopup]))
+        addCard(preferences, to: generalPage)
 
         let shortcuts = vertical(spacing: 0)
-        addSectionTitle("Сочетания клавиш", to: shortcuts)
-        addToggle("Вырезать файлы", detail: "⌘X помечает выделенное, ⌘V перемещает в выбранную папку.",
+        addSectionTitle(L("Сочетания клавиш"), to: shortcuts)
+        addToggle(L("Вырезать файлы"), detail: L("⌘X помечает выделенное, ⌘V перемещает в выбранную папку."),
             key: FinderiumDefaults.cutPaste, shortcut: "⌘X", to: shortcuts)
         addSeparator(to: shortcuts)
-        addToggle("Параллельные области Finder", detail: "⌘U объединяет две соседние вкладки. Повторное нажатие разделяет их.",
+        addToggle(L("Параллельные области Finder"), detail: L("⌘U объединяет две соседние вкладки. Повторное нажатие разделяет их."),
             key: FinderiumDefaults.dualMode, shortcut: "⌘U", to: shortcuts)
         addSeparator(to: shortcuts)
-        addToggle("Выбор вкладки по номеру", detail: "Заменяет штатные сочетания режимов просмотра Finder.",
+        addToggle(L("Выбор вкладки по номеру"), detail: L("Заменяет штатные сочетания режимов просмотра Finder."),
             key: FinderiumDefaults.chromeDigits, shortcut: "⌘1–9", to: shortcuts)
-        addCard(shortcuts, to: stack)
+        let shortcutReference = NSTextField(wrappingLabelWithString: L("⌘T New tab · ⌘W Close tab · ⌃Tab Next tab · ⌃⇧Tab Previous tab · ⌘⇧T Reopen tab · ⌥Tab Switch pane"))
+        shortcutReference.font = .systemFont(ofSize: 11)
+        shortcutReference.textColor = .secondaryLabelColor
+        shortcuts.addArrangedSubview(shortcutReference)
+        shortcutReference.widthAnchor.constraint(equalTo: shortcuts.widthAnchor).isActive = true
+        addCard(shortcuts, to: generalPage)
 
         let tabs = vertical(spacing: 0)
-        addSectionTitle("Вкладки", to: tabs)
-        addToggle("Использовать альтернативный вид", detail: "Прежние материалы, градиенты и свечение. Форму вкладок и прозрачность можно менять.", key: FinderiumDefaults.alternativeAppearance, to: tabs)
+        addSectionTitle(L("Вкладки"), to: tabs)
+        addToggle(L("Использовать альтернативный вид"), detail: L("Прежние материалы, градиенты и свечение. Форму вкладок и прозрачность можно менять."), key: FinderiumDefaults.alternativeAppearance, to: tabs)
         addSeparator(to: tabs)
-        addDesign("Дизайн Finder", key: FinderiumDefaults.finderDesign, to: tabs)
+        addDesign(L("Дизайн Finder"), key: FinderiumDefaults.finderDesign, to: tabs)
         addSeparator(to: tabs)
         addShape(to: tabs)
         addSeparator(to: tabs)
-        addDesign("Цвет вкладок", key: FinderiumDefaults.tabDesign, to: tabs)
-        tabs.addArrangedSubview(label("Дизайн Finder задаёт палитру окна и вкладок. Форму и цвет вкладок можно выбирать отдельно.", size: 11, secondary: true))
+        addDesign(L("Цвет вкладок"), key: FinderiumDefaults.tabDesign, to: tabs)
+        let paletteNote = NSTextField(wrappingLabelWithString: L("Дизайн Finder задаёт палитру окна и вкладок. Форму и цвет вкладок можно выбирать отдельно."))
+        paletteNote.font = .systemFont(ofSize: 11)
+        paletteNote.textColor = .secondaryLabelColor
+        tabs.addArrangedSubview(paletteNote)
+        paletteNote.widthAnchor.constraint(equalTo: tabs.widthAnchor).isActive = true
         addSeparator(to: tabs)
-        addToggle("Liquid Glass", detail: "Размытие под областью файлов. Прозрачность настраивается отдельно.", key: FinderiumDefaults.liquidGlass, to: tabs)
+        addToggle("Liquid Glass", detail: L("Размытие под областью файлов. Прозрачность настраивается отдельно."), key: FinderiumDefaults.liquidGlass, to: tabs)
         addSeparator(to: tabs)
-        addToggle("Прозрачный фон", detail: "Включает прозрачность области файлов независимо от Liquid Glass.", key: FinderiumDefaults.clearGlass, to: tabs)
+        addToggle(L("Прозрачный фон"), detail: L("Включает прозрачность области файлов независимо от Liquid Glass."), key: FinderiumDefaults.clearGlass, to: tabs)
         addTransparency(to: tabs)
         addSeparator(to: tabs)
-        addToggle("Окрашивать панель инструментов", detail: "Цветной градиент выбранной темы в обычном режиме.", key: FinderiumDefaults.toolbarTint, to: tabs)
+        addToggle(L("Окрашивать панель инструментов"), detail: L("Цветной градиент выбранной темы в обычном режиме."), key: FinderiumDefaults.toolbarTint, to: tabs)
         addToolbarTintIntensity(to: tabs)
         addSeparator(to: tabs)
-        addToggle("Окрашивать область файлов", detail: "Мягкий цветной градиент выбранной темы. Работает и без прозрачности.", key: FinderiumDefaults.contentTint, to: tabs)
+        addToggle(L("Окрашивать область файлов"), detail: L("Мягкий цветной градиент выбранной темы. Работает и без прозрачности."), key: FinderiumDefaults.contentTint, to: tabs)
         addSeparator(to: tabs)
-        addToggle("Цветовая маркировка вкладок", detail: "Тонкая цветная полоска над каждой вкладкой.", key: FinderiumDefaults.tabColors, to: tabs)
+        addToggle(L("Цветовая маркировка вкладок"), detail: L("Тонкая цветная полоска над каждой вкладкой."), key: FinderiumDefaults.tabColors, to: tabs)
         addSeparator(to: tabs)
-        addToggle("Включить вкладки Finderium", key: FinderiumDefaults.tabs, to: tabs)
+        addToggle(L("Включить вкладки Finderium"), key: FinderiumDefaults.tabs, to: tabs)
         addSeparator(to: tabs)
-        addToggle("Компактные вкладки", key: FinderiumDefaults.compactTabs, to: tabs)
+        addToggle(L("Компактные вкладки"), key: FinderiumDefaults.compactTabs, to: tabs)
         addSeparator(to: tabs)
-        addToggle("Скрывать штатную строку вкладок", key: FinderiumDefaults.hideNativeTabBar, to: tabs)
-        addCard(tabs, to: stack)
+        addToggle(L("Скрывать штатную строку вкладок"), key: FinderiumDefaults.hideNativeTabBar, to: tabs)
+        addCard(tabs, to: tabsPage)
 
         let footer = vertical(spacing: 10)
         let note = NSTextField(wrappingLabelWithString:
-            "Настройки сохраняются автоматически и применяются в Finder. ⌥Tab переключает активную область. Закрытие этого окна оставляет сервис в строке меню.")
+            L("Настройки сохраняются автоматически и применяются в Finder. ⌥Tab переключает активную область. Закрытие этого окна оставляет сервис в строке меню."))
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
         footer.addArrangedSubview(note)
+        note.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
         messageLabel.font = .systemFont(ofSize: 11)
         messageLabel.textColor = .systemOrange
         footer.addArrangedSubview(messageLabel)
+        messageLabel.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
         let installRow = NSStackView()
         installRow.orientation = .horizontal
         installRow.spacing = 10
         installButton.target = self
         installButton.action = #selector(install)
-        installButton.bezelStyle = .rounded
-        uninstallButton.title = "Удалить расширение"
+        installButton.bezelStyle = .glass
+        uninstallButton.title = L("Удалить расширение")
         uninstallButton.target = self
         uninstallButton.action = #selector(uninstall)
-        uninstallButton.bezelStyle = .rounded
+        uninstallButton.bezelStyle = .glass
         installRow.addArrangedSubview(installButton)
         installRow.addArrangedSubview(uninstallButton)
         footer.addArrangedSubview(installRow)
-        stack.addArrangedSubview(footer)
+        extensionVersionLabel.font = .systemFont(ofSize: 11)
+        extensionVersionLabel.textColor = .secondaryLabelColor
+        footer.addArrangedSubview(extensionVersionLabel)
+        addCard(footer, to: generalPage)
+        let updates = vertical(spacing: 12)
+        addSectionTitle(L("Updates"), to: updates)
+        automaticUpdates.target = self
+        automaticUpdates.action = #selector(automaticUpdatesChanged(_:))
+        updates.addArrangedSubview(automaticUpdates)
+        updateButton.title = L("Check now")
+        updateButton.target = self
+        updateButton.action = #selector(checkUpdates)
+        updateButton.bezelStyle = .glass
+        updates.addArrangedSubview(updateButton)
+        updateLabel.font = .systemFont(ofSize: 11)
+        updateLabel.textColor = .secondaryLabelColor
+        updates.addArrangedSubview(updateLabel)
+        updateLabel.widthAnchor.constraint(equalTo: updates.widthAnchor).isActive = true
+        addCard(updates, to: generalPage)
+        let credits = vertical(spacing: 4)
+        credits.alignment = .centerX
+        let developer = label("Development by prodject", size: 12, weight: .medium, secondary: true)
+        developer.alignment = .center
+        let version = label("v.\(AppVersion.current) (\(AppVersion.build))", size: 11, secondary: true)
+        version.alignment = .center
+        credits.addArrangedSubview(developer)
+        credits.addArrangedSubview(version)
+        stack.addArrangedSubview(credits)
+        for page in [generalPage, tabsPage] {
+            for child in page.arrangedSubviews { child.widthAnchor.constraint(equalTo: page.widthAnchor).isActive = true }
+        }
         for child in stack.arrangedSubviews { child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         view = background
         observers.append(NotificationCenter.default.addObserver(forName: .finderiumServiceChanged,
             object: service, queue: .main) { [weak self] _ in self?.refresh() })
+        observers.append(NotificationCenter.default.addObserver(forName: AppUpdater.changed,
+            object: nil, queue: .main) { [weak self] _ in self?.refresh() })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.refresh() })
         refresh()
     }
+
+    @objc private func pageChanged(_ sender: NSSegmentedControl) {
+        Self.selectedPage = sender.selectedSegment
+        generalPage.isHidden = Self.selectedPage != 0
+        tabsPage.isHidden = Self.selectedPage != 1
+    }
+    @objc private func languageChanged(_ sender: NSPopUpButton) {
+        guard AppLanguage.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+        Localization.language = AppLanguage.allCases[sender.indexOfSelectedItem]
+    }
+    @objc private func loginChanged(_ sender: NSSwitch) {
+        do {
+            try LoginItem.setEnabled(sender.state == .on)
+            messageLabel.stringValue = LoginItem.needsApproval ? L("Login item requires approval in System Settings.") : ""
+        } catch { messageLabel.stringValue = error.localizedDescription }
+        refresh()
+    }
+    @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
+    @objc private func automaticUpdatesChanged(_ sender: NSButton) {
+        AppUpdater.shared.automatic = sender.state == .on
+        refresh()
+    }
+    @objc private func checkUpdates() { AppUpdater.shared.check() }
 
     override func viewWillAppear() {
         super.viewWillAppear()
@@ -203,6 +351,11 @@ final class SettingsViewController: NSViewController {
         let glass = NSGlassEffectView()
         glass.style = .regular
         glass.cornerRadius = 20
+        glass.appearance = NSAppearance(named: .darkAqua)
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = 20
+        glass.layer?.borderWidth = 0.5
+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
         let inner = NSView()
         glass.contentView = inner
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -262,10 +415,10 @@ final class SettingsViewController: NSViewController {
     private func addShape(to stack: NSStackView) {
         let popup = NSPopUpButton()
         popup.addItems(withTitles: FinderiumTabShape.allCases.map(\.title))
-        popup.setAccessibilityLabel("Дизайн вкладок")
+        popup.setAccessibilityLabel(L("Дизайн вкладок"))
         popup.target = self
         popup.action = #selector(shapeChanged(_:))
-        let row = NSStackView(views: [label("Дизайн вкладок", size: 13, weight: .medium), NSView(), popup])
+        let row = NSStackView(views: [label(L("Дизайн вкладок"), size: 13, weight: .medium), NSView(), popup])
         row.spacing = 12
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
         stack.addArrangedSubview(row)
@@ -281,10 +434,10 @@ final class SettingsViewController: NSViewController {
         let slider = NSSlider(value: Double(FinderiumDefaults.transparency), minValue: 0, maxValue: 100,
             target: self, action: #selector(transparencyChanged(_:)))
         slider.isContinuous = false
-        slider.setAccessibilityLabel("Прозрачность в процентах")
+        slider.setAccessibilityLabel(L("Прозрачность в процентах"))
         let value = label("", size: 12, secondary: true)
         value.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        let row = NSStackView(views: [label("Прозрачность", size: 12), slider, value])
+        let row = NSStackView(views: [label(L("Прозрачность"), size: 12), slider, value])
         row.spacing = 12
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         stack.addArrangedSubview(row)
@@ -301,10 +454,10 @@ final class SettingsViewController: NSViewController {
         let slider = NSSlider(value: Double(FinderiumDefaults.toolbarTintIntensity), minValue: 0, maxValue: 100,
             target: self, action: #selector(toolbarTintChanged(_:)))
         slider.isContinuous = false
-        slider.setAccessibilityLabel("Интенсивность окраски панели инструментов в процентах")
+        slider.setAccessibilityLabel(L("Интенсивность окраски панели инструментов в процентах"))
         let value = label("", size: 12, secondary: true)
         value.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        let row = NSStackView(views: [label("Интенсивность цвета", size: 12), slider, value])
+        let row = NSStackView(views: [label(L("Интенсивность цвета"), size: 12), slider, value])
         row.spacing = 12
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         stack.addArrangedSubview(row)
@@ -337,6 +490,13 @@ final class SettingsViewController: NSViewController {
         refresh()
     }
     private func refresh() {
+        loginSwitch.state = LoginItem.enabled || LoginItem.needsApproval ? .on : .off
+        loginApprovalButton.isHidden = !LoginItem.needsApproval
+        automaticUpdates.state = AppUpdater.shared.automatic ? .on : .off
+        updateButton.isEnabled = !AppUpdater.shared.busy && !installing
+        languagePopup.isEnabled = !installing
+        extensionVersionLabel.stringValue = "\(L("Extension version")): \(Installer.installedExtensionVersion)" + (Installer.extensionNeedsUpdate ? " · " + L("Update required") : "")
+        updateLabel.stringValue = L(AppUpdater.shared.message) + (AppUpdater.shared.detail.isEmpty ? "" : " · " + AppUpdater.shared.detail)
         let alternative = FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
         shapePopup?.isEnabled = true
         switches[FinderiumDefaults.toolbarTint]?.isEnabled = !alternative
@@ -359,15 +519,15 @@ final class SettingsViewController: NSViewController {
         serviceLabel.stringValue = service.statusText
         serviceLabel.textColor = service.state == .running ? .controlAccentColor : .labelColor
         serviceDetail.stringValue = service.pendingCutCount > 0
-            ? "Вырезано файлов: \(service.pendingCutCount). Откройте папку назначения и нажмите ⌘V."
+            ? String(format: L("Cut files: %ld. Open the destination folder and press ⌘V."), service.pendingCutCount)
             : Installer.isInstalled
-            ? "Настройки применяются в открытых окнах Finder"
-            : "Для первого запуска установите расширение Finder"
-        serviceButton.title = service.requested && service.state != .stopped ? "Stop service" : "Start service"
+            ? L("Настройки применяются в открытых окнах Finder")
+            : L("Для первого запуска установите расширение Finder")
+        serviceButton.title = service.requested && service.state != .stopped ? L("Stop service") : L("Start service")
         serviceButton.isEnabled = !service.isBusy && !installing
-        installButton.title = Installer.isInstalled ? "Обновить расширение" : "Установить расширение"
-        installButton.isEnabled = !installing
-        uninstallButton.isEnabled = Installer.isInstalled && !installing
+        installButton.title = Installer.isInstalled ? L("Обновить расширение") : L("Установить расширение")
+        installButton.isEnabled = !installing && !AppUpdater.shared.busy
+        uninstallButton.isEnabled = Installer.isInstalled && !installing && !AppUpdater.shared.busy
         for (key, toggle) in switches { toggle.state = FinderiumDefaults.flag(key) ? .on : .off }
         switches[FinderiumDefaults.compactTabs]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.hideNativeTabBar]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
@@ -381,25 +541,37 @@ final class SettingsViewController: NSViewController {
     @objc private func toggleService() {
         if service.requested && service.state != .stopped { service.stop() } else { service.start() }
     }
+    func installExtension() {
+        Self.selectedPage = 0
+        pagePicker?.selectedSegment = 0
+        generalPage.isHidden = false
+        tabsPage.isHidden = true
+        install()
+    }
+
     @objc private func install() {
+        guard AppUpdater.shared.beginExtensionOperation() else { return }
         installing = true
         refresh()
-        messageLabel.stringValue = "Установка расширения…"
+        messageLabel.stringValue = L("Установка расширения…")
         Installer.install { [weak self] error in
+            AppUpdater.shared.endExtensionOperation()
             guard let self else { return }
             self.installing = false
-            self.messageLabel.stringValue = error ?? "Расширение установлено."
-            if error == nil { self.service.start() }
+            self.messageLabel.stringValue = error ?? L("Расширение установлено.")
+            if error == nil { self.service.extensionInstalled() }
             self.refresh()
         }
     }
     @objc private func uninstall() {
+        guard AppUpdater.shared.beginExtensionOperation() else { return }
         installing = true
         refresh()
         Installer.uninstall { [weak self] error in
+            AppUpdater.shared.endExtensionOperation()
             guard let self else { return }
             self.installing = false
-            self.messageLabel.stringValue = error ?? "Расширение удалено."
+            self.messageLabel.stringValue = error ?? L("Расширение удалено.")
             if error == nil { self.service.stop() }
             self.refresh()
         }

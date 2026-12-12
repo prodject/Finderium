@@ -6,7 +6,7 @@
 
 Finderium extends the real Finder window. Folder views, navigation, selections, and file operations stay in Finder, with a menu bar app for settings and service controls.
 
-**Status:** experimental, locally signed builds. Current development version: **1.29**. The target platform is **macOS 27.2.1 or later on Apple silicon**. Finder and AppKit integration relies on private behavior, so compatibility needs to be checked after macOS updates.
+**Status:** experimental, locally signed builds. Current development version: **1.30**. The target platform is **macOS 27.2.1 or later on Apple silicon**. Finder and AppKit integration relies on private behavior, so compatibility needs to be checked after macOS updates.
 
 ## Features
 
@@ -42,7 +42,7 @@ Finder handles conflicts, permissions, dialogs, and undo. Changing the clipboard
 ## Requirements
 
 - Apple silicon Mac. The injected component is currently built for **arm64e**.
-- Target system: **macOS 27.2.1+**. The build declares macOS 26.0 as its deployment minimum; that is not a compatibility guarantee for every earlier release.
+- Target system: **macOS 27.2.1+**. The app and Finder components declare the same deployment minimum.
 - Recent Xcode or Command Line Tools with Swift and a macOS SDK containing the required AppKit/Liquid Glass APIs.
 - Administrator access to install the Finder component.
 - The current injection method requires **SIP disabled** and the **`-arm64e_preview_abi` boot argument**. The installer does not configure these prerequisites.
@@ -58,9 +58,9 @@ Clone or download the repository, then run from its root:
 open build/Finderium.app
 ```
 
-In the menu bar app, open settings and choose **Install/Update extension**, then start the service. Installation requests administrator privileges and restarts Finder. The settings interface is currently primarily in Russian.
+In the menu bar app, open settings and choose **Install/Update extension**, then start the service. Installation requests administrator privileges and restarts Finder. Settings and the menu bar support English (default) and Russian, selectable without restarting the app.
 
-The build script creates a self-contained, locally signed app at `build/Finderium.app`, including its installer and Finder components. It recreates the `build/` directory on each build.
+The build script creates a self-contained, locally signed app at `build/Finderium.app`, including its installer and Finder components, and, with `./scripts/build-app.sh --dmg`, a release image at `build/Finderium-v.1.30.dmg`. It recreates the `build/` directory on each build.
 
 For installation directly from a source checkout after building:
 
@@ -74,6 +74,25 @@ The installed components are:
 - `/Library/ScriptingAdditions/Finderium.osax`
 
 Finder.app on disk is left intact. The bundle is loaded into the running Finder process through the scripting addition.
+
+## Settings, login and updates
+
+Before opening its interface or starting the service, Finderium requires SIP to report fully disabled and the system `DisableLibraryValidation` preference to be true. Unknown states block startup. The blocking dialog links to Recovery instructions for SIP and offers an administrator-authorized action to disable Library Validation. A Library Validation preference modified since the current boot requires a restart before proceeding. This checks the system configuration; it is not a runtime probe of Finder’s code-signing enforcement.
+
+**General** contains service controls, launch at login, keyboard shortcuts, extension installation/removal, app language, updates, and developer/version information. **Tabs** contains tab and appearance settings. Launch at login uses macOS Login Items; when approval is required, Settings offers a button to open the corresponding System Settings pane.
+
+The app checks both installed Finder components against the copies bundled with the app, and checks the loaded component build when Finderium is already running. A different or incomplete installation triggers an update offer at launch. Extension updates still require administrator authorization and restart Finder.
+
+Automatic app updates are opt-in. When enabled, Finderium checks on launch and every six hours; **Check now** performs the same check manually and installs a newer release immediately. The updater uses the latest public stable release from [prodject/Finderium](https://github.com/prodject/Finderium/releases). A missing repository or release is shown as “No published releases yet.” Network, rate-limit and download failures are reported in Settings.
+
+Release publishing requirements:
+
+- Set `FINDERIUM_VERSION` and increment `FINDERIUM_BUILD` in `version.env` before building. The build stamps the same identity into the app and both Finder components. `Package.swift` must match `FINDERIUM_MIN_MACOS` when changing the supported OS.
+- Publish a stable GitHub Release tagged `v1.30` or `1.30` (or, for example, `v1.31.0` for a later version). Drafts and prereleases are excluded.
+- Attach the generated `Finderium-v.1.30.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.30.dmg` and `Finderium-1.30.dmg`. The asset version must match the release tag and the app version.
+- GitHub's release asset metadata must include its `sha256:` digest. Finderium verifies the complete download against it, mounts the DMG read-only, checks the app identity, version, minimum OS and code-signature integrity, and copies out the app before detaching the image. Current builds use ad hoc signing; this is integrity verification, not Developer ID publisher authentication.
+
+The updater waits for Finderium to stop its service and exit, replaces `/Applications/Finderium.app`, and relaunches it with the previous service state. macOS requests administrator authorization when the destination is not writable. A previous app copy is retained during replacement and restored if a replacement command fails. Update-helper output is saved to `~/Library/Logs/Finderium-update.log`. The new app offers to update the separately installed Finder extension.
 
 ## Keyboard shortcuts
 

@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 python3 "$ROOT/scripts/generate-palettes.py"
+source "$ROOT/version.env"
 BUILD="$ROOT/build"
 CC="$(xcrun -find clang)"
 SDK="$(xcrun --show-sdk-path)"
@@ -12,7 +13,9 @@ rm -rf "$BUILD"
 mkdir -p "$BUILD/Finderium.bundle/Contents/MacOS" "$BUILD/Finderium.osax/Contents/MacOS"
 
 FLAGS=(-arch arm64e -isysroot "$SDK" -fobjc-arc -fmodules -O2 -Wall -Wextra
-       -Wno-unused-parameter -mmacosx-version-min=26.0 -I"$ROOT/Tweak")
+       "-DFINDERIUM_RELEASE_VERSION=\"$FINDERIUM_VERSION\""
+       "-DFINDERIUM_RELEASE_BUILD=\"$FINDERIUM_BUILD\""
+       -Wno-unused-parameter -mmacosx-version-min="$FINDERIUM_MIN_MACOS" -I"$ROOT/Tweak")
 
 echo "Building Finderium.bundle"
 "$CC" "${FLAGS[@]}" -bundle \
@@ -31,6 +34,14 @@ echo "Building Finderium.osax"
 
 cp "$ROOT/Tweak/Info-bundle.plist" "$BUILD/Finderium.bundle/Contents/Info.plist"
 cp "$ROOT/Tweak/Info-osax.plist" "$BUILD/Finderium.osax/Contents/Info.plist"
+
+# Stamp the exact same release identity into both Finder components.
+for component in Finderium.bundle Finderium.osax; do
+    plist="$BUILD/$component/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $FINDERIUM_VERSION" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $FINDERIUM_BUILD" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $FINDERIUM_MIN_MACOS" "$plist"
+done
 
 # OSAX resolves a C export by this name, not a method on NSPrincipalClass.
 HANDLER="$(/usr/libexec/PlistBuddy -c 'Print :OSAXHandlers:Events:FINIinit:Handler' "$BUILD/Finderium.osax/Contents/Info.plist")"

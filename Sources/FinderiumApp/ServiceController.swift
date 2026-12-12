@@ -36,11 +36,11 @@ final class ServiceController {
     var isBusy: Bool { state == .starting || state == .stopping }
     var statusText: String {
         switch state {
-        case .stopped: return "Сервис остановлен"
-        case .starting: return "Запуск сервиса…"
-        case .running: return pendingCutCount > 0 ? "Сервис работает · Вырезано: \(pendingCutCount)" : "Сервис работает"
-        case .stopping: return "Остановка сервиса…"
-        case .unavailable(let message): return message
+        case .stopped: return L("Сервис остановлен")
+        case .starting: return L("Запуск сервиса…")
+        case .running: return pendingCutCount > 0 ? "\(L("Сервис работает")) · \(L("Cut files")): \(pendingCutCount)" : L("Сервис работает")
+        case .stopping: return L("Остановка сервиса…")
+        case .unavailable(let message): return L(message)
         }
     }
 
@@ -90,6 +90,12 @@ final class ServiceController {
         }
     }
 
+    func extensionInstalled() {
+        state = .stopped
+        deadline = nil
+        start()
+    }
+
     func stop(completion: (() -> Void)? = nil) {
         exitCompletion = completion
         FinderiumDefaults.set(false, for: FinderiumDefaults.service)
@@ -126,8 +132,8 @@ final class ServiceController {
             // explicitly cancels it. Never silently leave an active extension.
             if exitCompletion != nil {
                 let alert = NSAlert()
-                alert.messageText = "Не удалось подтвердить остановку Finderium"
-                alert.informativeText = "Проверьте установленную версию расширения. Приложение останется открытым."
+                alert.messageText = L("Не удалось подтвердить остановку Finderium")
+                alert.informativeText = L("Проверьте установленную версию расширения. Приложение останется открытым.")
                 alert.addButton(withTitle: "OK")
                 alert.runModal()
                 exitCompletion = nil
