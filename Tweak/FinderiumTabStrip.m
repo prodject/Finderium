@@ -1,307 +1,259 @@
 #import "FinderiumTweak.h"
-#import <objc/runtime.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-/// Chrome-like tab strip. It lives in the window titlebar row, right of the
-/// traffic lights, and drives Finder's own tab group.
+/// One continuous system titlebar material, with Chrome-shaped tabs above the
+/// native Finder toolbar. Individual tabs are not separate glass buttons.
+static const CGFloat FITabPreferredWidth = 210.0;
+static const CGFloat FITabMinimumWidth = 112.0;
+static const CGFloat FITabOverlap = 12.0;
 
-static NSImage *FICloseSymbol(void) {
-    NSImage *image = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Закрыть вкладку"];
-    NSImageSymbolConfiguration *config =
-        [NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightBold];
-    NSImage *small = [image imageWithSymbolConfiguration:config];
-    return small ?: image;
-}
-
-static NSImage *FIFolderSymbol(void) {
-    NSImage *image = [NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:@"Папка"];
-    NSImageSymbolConfiguration *config =
-        [NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium];
-    NSImage *small = [image imageWithSymbolConfiguration:config];
-    return small ?: image;
+static NSImage *FISymbol(NSString *name, CGFloat size) {
+    NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    return [image imageWithSymbolConfiguration:
+        [NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightMedium]] ?: image;
 }
 
 @interface FinderiumTabView : NSView
 @property (nonatomic, strong) NSTextField *label;
 @property (nonatomic, strong) NSImageView *iconView;
 @property (nonatomic, strong) NSButton *closeButton;
-@property (nonatomic, strong, nullable) NSView *glass;
-@property (nonatomic, strong) NSWindow *targetWindow;
-@property (nonatomic, assign) BOOL selected;
+@property (nonatomic, weak) NSWindow *targetWindow;
+@property (nonatomic, copy) NSURL *iconURL;
+@property (nonatomic) BOOL selected;
+@property (nonatomic) BOOL hovered;
+@property (nonatomic, strong) NSTrackingArea *tracking;
 @end
 
 @implementation FinderiumTabView
 
 - (instancetype)initWithWindow:(NSWindow *)window selected:(BOOL)selected {
     self = [super initWithFrame:NSZeroRect];
-    if (self) {
-        _targetWindow = window;
-        _selected = selected;
+    if (!self) return nil;
+    _targetWindow = window;
+    _selected = selected;
+    [self setAccessibilityElement:YES];
+    [self setAccessibilityRole:NSAccessibilityRadioButtonRole];
 
-        Class glassClass = NSClassFromString(@"NSGlassEffectView");
-        NSView *background = nil;
-        if (glassClass) {
-            background = [[glassClass alloc] initWithFrame:NSZeroRect];
-            if ([background respondsToSelector:NSSelectorFromString(@"setStyle:")]) {
-                [background setValue:@(0) forKey:@"style"]; // Regular
-            }
-            if ([background respondsToSelector:NSSelectorFromString(@"setCornerRadius:")]) {
-                [background setValue:@(7.0) forKey:@"cornerRadius"];
-            }
-            [background setValue:@NO forKey:@"effectIsInteractive"];
-        } else {
-            NSVisualEffectView *visual = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
-            visual.material = NSVisualEffectMaterialHeaderView;
-            visual.blendingMode = NSVisualEffectBlendingModeWithinWindow;
-            visual.state = NSVisualEffectStateActive;
-            visual.wantsLayer = YES;
-            visual.layer.cornerRadius = 7.0;
-            visual.layer.masksToBounds = YES;
-            background = visual;
-        }
-        background.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [self addSubview:background];
-        _glass = background;
+    _iconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    _iconView.image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+    _iconView.imageScaling = NSImageScaleProportionallyDown;
+    [self addSubview:_iconView];
 
-        _iconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
-        _iconView.image = FIFolderSymbol();
-        _iconView.contentTintColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
-        [_iconView setTranslatesAutoresizingMaskIntoConstraints:NO];
-        [self addSubview:_iconView];
+    _label = [NSTextField labelWithString:@""];
+    _label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    _label.lineBreakMode = NSLineBreakByTruncatingTail;
+    _label.maximumNumberOfLines = 1;
+    [self addSubview:_label];
 
-        _label = [NSTextField labelWithString:@""];
-        _label.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-        _label.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        _label.textColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
-        [_label setTranslatesAutoresizingMaskIntoConstraints:NO];
-        _label.maximumNumberOfLines = 1;
-        [_label setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow
-                                         forOrientation:NSLayoutConstraintOrientationHorizontal];
-        [self addSubview:_label];
-
-        _closeButton = [NSButton buttonWithImage:FICloseSymbol() target:nil action:nil];
-        _closeButton.bordered = NO;
-        _closeButton.imageScaling = NSImageScaleProportionallyDown;
-        _closeButton.contentTintColor = NSColor.secondaryLabelColor;
-        _closeButton.toolTip = @"Закрыть вкладку";
-        _closeButton.alphaValue = selected ? 1.0 : 0.6;
-        [_closeButton setTranslatesAutoresizingMaskIntoConstraints:NO];
-        [self addSubview:_closeButton];
-
-        [NSLayoutConstraint activateConstraints:@[
-            [_iconView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:9],
-            [_iconView.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-            [_iconView.widthAnchor constraintEqualToConstant:13],
-            [_iconView.heightAnchor constraintEqualToConstant:13],
-            [_label.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:6],
-            [_label.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-            [_closeButton.leadingAnchor constraintEqualToAnchor:_label.trailingAnchor constant:6],
-            [_closeButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-7],
-            [_closeButton.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-            [_closeButton.widthAnchor constraintEqualToConstant:14],
-            [_closeButton.heightAnchor constraintEqualToConstant:14]
-        ]];
-
-        NSClickGestureRecognizer *click =
-            [[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(selectTab:)];
-        [self addGestureRecognizer:click];
-    }
+    _closeButton = [NSButton buttonWithImage:FISymbol(@"xmark", 9) target:nil action:nil];
+    _closeButton.bordered = NO;
+    _closeButton.imageScaling = NSImageScaleProportionallyDown;
+    _closeButton.toolTip = @"Закрыть вкладку";
+    [_closeButton setAccessibilityLabel:@"Закрыть вкладку"];
+    [self addSubview:_closeButton];
     return self;
+}
+
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+
+- (NSBezierPath *)tabOutline {
+    CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds) - 2.0;
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(0, 0)];
+    [path curveToPoint:NSMakePoint(10, 10) controlPoint1:NSMakePoint(6, 0) controlPoint2:NSMakePoint(8, 3)];
+    [path lineToPoint:NSMakePoint(12, h - 9)];
+    [path curveToPoint:NSMakePoint(23, h) controlPoint1:NSMakePoint(13, h - 3) controlPoint2:NSMakePoint(17, h)];
+    [path lineToPoint:NSMakePoint(w - 23, h)];
+    [path curveToPoint:NSMakePoint(w - 12, h - 9) controlPoint1:NSMakePoint(w - 17, h) controlPoint2:NSMakePoint(w - 13, h - 3)];
+    [path lineToPoint:NSMakePoint(w - 10, 10)];
+    [path curveToPoint:NSMakePoint(w, 0) controlPoint1:NSMakePoint(w - 8, 3) controlPoint2:NSMakePoint(w - 6, 0)];
+    return path;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSBezierPath *outline = [self tabOutline];
+    NSColor *fill = self.selected ? [NSColor.windowBackgroundColor colorWithAlphaComponent:0.96]
+        : [NSColor.labelColor colorWithAlphaComponent:self.hovered ? 0.10 : 0.035];
+    [fill setFill];
+    [outline fill];
+    [[NSColor.separatorColor colorWithAlphaComponent:self.selected ? 0.55 : 0.25] setStroke];
+    outline.lineWidth = 0.5;
+    [outline stroke]; // No bottom stroke: active tab flows into the toolbar.
 }
 
 - (void)layout {
     [super layout];
-    self.glass.frame = self.bounds;
+    CGFloat center = NSMidY(self.bounds) - 1;
+    self.iconView.frame = NSMakeRect(21, center - 8, 16, 16);
+    self.closeButton.frame = NSMakeRect(NSWidth(self.bounds) - 34, center - 9, 18, 18);
+    self.label.frame = NSMakeRect(44, center - 8, MAX(0, NSWidth(self.bounds) - 81), 16);
 }
 
 - (void)setSelected:(BOOL)selected {
-    _selected = selected;
+    if (_selected != selected) { _selected = selected; self.needsDisplay = YES; }
     self.label.textColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
-    self.iconView.contentTintColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
-    self.closeButton.alphaValue = selected ? 1.0 : 0.6;
-    if ([self.glass respondsToSelector:NSSelectorFromString(@"setStyle:")]) {
-        [self.glass setValue:@(selected ? 1 : 0) forKey:@"style"]; // Clear when active
-    }
+    self.closeButton.contentTintColor = selected ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    [self setAccessibilityValue:@(selected)];
 }
 
-- (void)selectTab:(id)sender {
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.tracking) [self removeTrackingArea:self.tracking];
+    self.tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInActiveApp | NSTrackingInVisibleRect
+        owner:self userInfo:nil];
+    [self addTrackingArea:self.tracking];
+}
+
+- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; self.needsDisplay = YES; }
+- (void)mouseExited:(NSEvent *)event { self.hovered = NO; self.needsDisplay = YES; }
+
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    if (!hit || hit == self.closeButton || [hit isDescendantOf:self.closeButton]) return hit;
+    return self;
+}
+
+- (void)mouseDown:(NSEvent *)event { [self accessibilityPerformPress]; }
+
+- (BOOL)accessibilityPerformPress {
     NSWindow *host = self.window;
-    if (!host || !self.targetWindow) return;
+    if (!host || !self.targetWindow) return NO;
     NSWindowTabGroup *group = host.tabGroup;
-    if (group && [group.windows containsObject:self.targetWindow]) {
-        group.selectedWindow = self.targetWindow;
-    } else {
-        [self.targetWindow makeKeyAndOrderFront:nil];
-    }
+    if (![group.windows containsObject:self.targetWindow]) return NO;
+    group.selectedWindow = self.targetWindow;
+    FIAttachTabStrip(self.targetWindow);
+    return YES;
 }
-
 @end
 
 @interface FinderiumTabStrip ()
 @property (nonatomic, strong) NSMutableArray<FinderiumTabView *> *tabs;
+@property (nonatomic, strong) NSScrollView *scrollView;
+@property (nonatomic, strong) NSView *tabContainer;
 @property (nonatomic, strong) NSButton *plusButton;
 @property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, weak) NSWindow *previousSelection;
 @end
 
 @implementation FinderiumTabStrip
 
-- (NSSize)intrinsicContentSize {
-    return NSMakeSize(260, 28);
-}
+- (NSSize)intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, 32); }
+- (BOOL)mouseDownCanMoveWindow { return YES; }
 
 - (instancetype)initWithHostWindow:(NSWindow *)window {
-    self = [super initWithFrame:NSMakeRect(0, 0, 480, 28)];
-    if (self) {
-        _hostWindow = window;
-        _tabs = [NSMutableArray array];
-        self.layer.masksToBounds = YES;
-        self.wantsLayer = YES;
-        [self buildPlusButton];
-        [self refresh];
-        __weak typeof(self) weakSelf = self;
-        _timer = [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *t) {
-            FinderiumTabStrip *strong = weakSelf;
-            if (!strong || !strong.window) { [t invalidate]; return; }
-            FIAttachTabStrip(strong.window);
-        }];
-    }
+    self = [super initWithFrame:NSMakeRect(0, 0, MAX(0, NSWidth(window.frame) - 100), 32)];
+    if (!self) return nil;
+    _hostWindow = window;
+    _tabs = [NSMutableArray array];
+    self.autoresizingMask = NSViewNotSizable;
+    [self setAccessibilityRole:NSAccessibilityTabGroupRole];
+    [self setAccessibilityLabel:@"Вкладки Finder"];
+
+    _tabContainer = [[NSView alloc] initWithFrame:NSZeroRect];
+    _scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _scrollView.drawsBackground = NO;
+    _scrollView.borderType = NSNoBorder;
+    _scrollView.hasHorizontalScroller = NO;
+    _scrollView.hasVerticalScroller = NO;
+    _scrollView.horizontalScrollElasticity = NSScrollElasticityNone;
+    _scrollView.verticalScrollElasticity = NSScrollElasticityNone;
+    _scrollView.documentView = _tabContainer;
+    [self addSubview:_scrollView];
+
+    _plusButton = [NSButton buttonWithImage:FISymbol(@"plus", 15) target:self action:@selector(newTab:)];
+    _plusButton.bordered = NO;
+    _plusButton.contentTintColor = NSColor.labelColor;
+    _plusButton.toolTip = @"Новая вкладка (⌘T)";
+    [_plusButton setAccessibilityLabel:@"Новая вкладка"];
+    [self addSubview:_plusButton];
+
+    __weak typeof(self) weakSelf = self;
+    _timer = [NSTimer timerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *timer) {
+        FinderiumTabStrip *strip = weakSelf;
+        NSWindow *host = strip.hostWindow;
+        if (!strip || !host) { [timer invalidate]; return; }
+        if (host.isVisible || !FIFlag(@"tabsEnabled", YES)) FIAttachTabStrip(host);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
     return self;
 }
 
-- (void)dealloc {
-    [_timer invalidate];
-}
-
-- (void)buildPlusButton {
-    Class glassClass = NSClassFromString(@"NSGlassEffectView");
-    if (glassClass) {
-        NSView *glass = [[glassClass alloc] initWithFrame:NSZeroRect];
-        if ([glass respondsToSelector:NSSelectorFromString(@"setStyle:")]) {
-            [glass setValue:@(0) forKey:@"style"];
-        }
-        if ([glass respondsToSelector:NSSelectorFromString(@"setCornerRadius:")]) {
-            [glass setValue:@(7.0) forKey:@"cornerRadius"];
-        }
-        glass.autoresizingMask = 0;
-        [self addSubview:glass];
-        _plusButton = [NSButton buttonWithTitle:@"+" target:self action:@selector(newTab:)];
-        _plusButton.bordered = NO;
-        _plusButton.font = [NSFont systemFontOfSize:15 weight:NSFontWeightRegular];
-        _plusButton.contentTintColor = NSColor.secondaryLabelColor;
-        _plusButton.toolTip = @"Новая вкладка";
-        [_plusButton setTranslatesAutoresizingMaskIntoConstraints:NO];
-        [self addSubview:_plusButton];
-        [NSLayoutConstraint activateConstraints:@[
-            [_plusButton.leadingAnchor constraintEqualToAnchor:glass.leadingAnchor],
-            [_plusButton.trailingAnchor constraintEqualToAnchor:glass.trailingAnchor],
-            [_plusButton.topAnchor constraintEqualToAnchor:glass.topAnchor],
-            [_plusButton.bottomAnchor constraintEqualToAnchor:glass.bottomAnchor]
-        ]];
-        objc_setAssociatedObject(self, "finderium.plusGlass", glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
-    _plusButton = [NSButton buttonWithTitle:@"+" target:self action:@selector(newTab:)];
-    _plusButton.bezelStyle = NSBezelStyleCircular;
-    _plusButton.bordered = NO;
-    _plusButton.font = [NSFont systemFontOfSize:15 weight:NSFontWeightRegular];
-    _plusButton.toolTip = @"Новая вкладка";
-    [self addSubview:_plusButton];
-}
+- (void)dealloc { [_timer invalidate]; }
 
 - (NSArray<NSWindow *> *)tabWindows {
     NSWindow *host = self.hostWindow;
     if (!host) return @[];
-    NSWindowTabGroup *group = host.tabGroup;
-    NSArray<NSWindow *> *windows = group.windows;
-    if (windows.count == 0 || ![windows containsObject:host]) return @[host];
-    return windows;
+    NSArray<NSWindow *> *windows = host.tabGroup.windows;
+    return [windows containsObject:host] ? windows : @[host];
 }
 
 - (void)refresh {
     NSWindow *host = self.hostWindow;
     if (!host) return;
-    FIHideNativeTabBar(host);
-    if (!FIFlag(@"tabsEnabled", YES)) {
-        for (FinderiumTabView *tab in self.tabs) [tab removeFromSuperview];
-        [self.tabs removeAllObjects];
-        self.plusButton.hidden = YES;
-        return;
-    }
-    self.plusButton.hidden = NO;
-
     NSArray<NSWindow *> *windows = [self tabWindows];
-    NSWindow *selected = host.tabGroup ? host.tabGroup.selectedWindow : host;
+    NSWindow *selected = host.tabGroup.selectedWindow ?: host;
+    BOOL selectionChanged = self.previousSelection != selected;
+    self.previousSelection = selected;
 
     while (self.tabs.count > windows.count) {
-        [[self.tabs lastObject] removeFromSuperview];
+        [self.tabs.lastObject removeFromSuperview];
         [self.tabs removeLastObject];
     }
     while (self.tabs.count < windows.count) {
         FinderiumTabView *tab = [[FinderiumTabView alloc] initWithWindow:windows[self.tabs.count] selected:NO];
-        [self addSubview:tab];
+        [self.tabContainer addSubview:tab];
         [self.tabs addObject:tab];
     }
-
+    FinderiumTabView *active = nil;
     for (NSUInteger i = 0; i < windows.count; i++) {
         NSWindow *window = windows[i];
         FinderiumTabView *tab = self.tabs[i];
         tab.targetWindow = window;
-        NSString *title = window.title.length ? window.title : @"Finder";
-        tab.label.stringValue = title;
-        tab.selected = (window == selected);
-        tab.closeButton.hidden = windows.count < 2;
+        tab.label.stringValue = window.title.length ? window.title : @"Finder";
+        tab.toolTip = window.representedURL.path ?: tab.label.stringValue;
+        [tab setAccessibilityLabel:tab.label.stringValue];
+        NSURL *url = window.representedURL;
+        if (url.isFileURL && ![tab.iconURL isEqual:url]) {
+            tab.iconView.image = [NSWorkspace.sharedWorkspace iconForFile:url.path];
+            tab.iconURL = url;
+        } else if (!url.isFileURL && tab.iconURL) {
+            tab.iconView.image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+            tab.iconURL = nil;
+        }
+        tab.selected = window == selected;
+        tab.closeButton.target = self;
+        tab.closeButton.action = @selector(closeTab:);
+        tab.closeButton.tag = (NSInteger)i;
+        if (tab.selected) active = tab;
     }
-
+    // Draw the selected tab's shoulders over its neighbours.
+    if (active) [self.tabContainer addSubview:active positioned:NSWindowAbove relativeTo:nil];
     [self layoutTabs];
+    if (selectionChanged && active) [self.tabContainer scrollRectToVisible:active.frame];
     [self writeStatus];
 }
 
-- (BOOL)compact {
-    return FIFlag(@"compactTabs", NO);
-}
-
 - (void)layoutTabs {
-    CGFloat height = self.compact ? 22.0 : 26.0;
-    CGFloat y = (NSHeight(self.bounds) - height) / 2.0;
-    CGFloat gap = 4.0;
-    CGFloat plusWidth = 24.0;
-    CGFloat inset = 8.0;
-    CGFloat available = NSWidth(self.bounds) - inset * 2.0 - plusWidth - gap;
+    CGFloat height = NSHeight(self.bounds);
+    CGFloat available = MAX(0, NSWidth(self.bounds) - 38);
     NSUInteger count = self.tabs.count;
-    if (count == 0) return;
-
-    // Every tab fits inside the strip: widths shrink as tabs are added.
-    CGFloat width = available / (CGFloat)count - gap;
-    width = MIN(240.0, MAX(52.0, width));
-    CGFloat total = (CGFloat)count * width + (CGFloat)(count - 1) * gap;
-    if (total > available) width = MAX(28.0, (available - (CGFloat)(count - 1) * gap) / (CGFloat)count);
-
-    CGFloat x = inset;
-    BOOL showClose = width >= 62.0;
-    BOOL showLabel = width >= 78.0;
-    BOOL showIcon = width >= 46.0;
-    for (FinderiumTabView *tab in self.tabs) {
-        tab.frame = NSMakeRect(x, y, width, height);
-        tab.closeButton.action = @selector(closeTab:);
-        tab.closeButton.target = self;
-        [tab.closeButton setTag:(NSInteger)[self.tabs indexOfObject:tab]];
-        tab.closeButton.hidden = !showClose || self.tabs.count < 2;
-        tab.label.hidden = !showLabel;
-        tab.iconView.hidden = !showIcon;
-        x += width + gap;
+    CGFloat preferred = FIFlag(@"compactTabs", NO) ? 160 : FITabPreferredWidth;
+    CGFloat width = count ? MIN(preferred, MAX(FITabMinimumWidth,
+        (available + FITabOverlap * (count - 1)) / count)) : 0;
+    CGFloat total = count ? count * (width - FITabOverlap) + FITabOverlap : 0;
+    CGFloat viewport = MIN(total, available);
+    self.scrollView.frame = NSMakeRect(0, 0, viewport, height);
+    self.tabContainer.frame = NSMakeRect(0, 0, total, height);
+    for (NSUInteger i = 0; i < count; i++) {
+        self.tabs[i].frame = NSMakeRect(i * (width - FITabOverlap), 0, width, height);
+        [self.tabs[i] setNeedsLayout:YES];
     }
-    NSRect plus = NSMakeRect(x, y, plusWidth, height);
-    if (NSMaxX(plus) > NSWidth(self.bounds) - inset) {
-        plus.origin.x = NSWidth(self.bounds) - inset - plusWidth;
-    }
-    self.plusButton.frame = plus;
-    NSView *glass = objc_getAssociatedObject(self, "finderium.plusGlass");
-    if (glass) glass.frame = plus;
+    self.plusButton.frame = NSMakeRect(viewport + 3, MAX(0, (height - 28) / 2), 28, 28);
+    self.plusButton.hidden = NSWidth(self.bounds) < 32;
 }
 
-- (void)layout {
-    [super layout];
-    [self layoutTabs];
-}
+- (void)layout { [super layout]; [self layoutTabs]; }
 
 - (void)closeTab:(NSButton *)sender {
     NSInteger index = sender.tag;
@@ -311,31 +263,13 @@ static NSImage *FIFolderSymbol(void) {
 }
 
 - (void)newTab:(id)sender {
-    NSWindow *host = self.hostWindow;
-    id controller = host.windowController;
-    SEL selector = NSSelectorFromString(@"newWindowForTab:");
-    if (controller && [controller respondsToSelector:selector]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [controller performSelector:selector withObject:nil];
-#pragma clang diagnostic pop
-        return;
-    }
-    [NSApp sendAction:selector to:nil from:self];
+    FIOpenNewTab(self.hostWindow);
 }
 
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
-    NSRect inWindow = self.window ? [self convertRect:self.bounds toView:nil] : NSZeroRect;
-    NSRect frame = host ? host.frame : NSZeroRect;
-    NSString *status = [NSString stringWithFormat:
-        @"pid=%d version=%@ tabs=%lu dual=%d strip=%.0fx%.0f@%.0f,%.0f win=%.0fx%.0f tabbar=%d\n",
-        getpid(), @"1.2", (unsigned long)self.tabs.count,
-        [FinderiumDualMode isDualForWindow:host] ? 1 : 0,
-        NSWidth(inWindow), NSHeight(inWindow), NSMinX(inWindow), NSMinY(inWindow),
-        NSWidth(frame), NSHeight(frame), FIHiddenTabBarCount];
-    status = [status stringByAppendingFormat:@"layout: %@\n", FIWindowLayoutReport(host)];
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.7 tabs=%lu dual=%d\nlayout: %@\n",
+        getpid(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host)];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
-
 @end

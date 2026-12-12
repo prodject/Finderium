@@ -18,7 +18,14 @@ enum Installer {
     static var injectionPid: String? {
         guard let text = try? String(contentsOfFile: statusFile, encoding: .utf8) else { return nil }
         for part in text.split(separator: " ") where part.hasPrefix("pid=") {
-            return String(part.dropFirst(4))
+            let value = String(part.dropFirst(4))
+            guard let pid = pid_t(value), pid > 0,
+                  let application = NSRunningApplication(processIdentifier: pid),
+                  application.bundleIdentifier == "com.apple.finder", !application.isTerminated,
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: statusFile),
+                  let modified = attributes[.modificationDate] as? Date,
+                  let launched = application.launchDate, modified >= launched else { return nil }
+            return value
         }
         return nil
     }

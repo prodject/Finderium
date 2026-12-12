@@ -2,8 +2,13 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <objc/runtime.h>
 
+#ifdef FINDERIUM_CHROME_TESTING
+NSString *const FIFinderiumPreferencesSuite = @"com.finderium.chrome-tests";
+NSString *const FIStatusPath = @"/tmp/finderium-chrome-tests.status";
+#else
 NSString *const FIFinderiumPreferencesSuite = @"com.finderium.shared";
 NSString *const FIStatusPath = @"/tmp/finderium.status";
+#endif
 
 #pragma mark - Preferences
 
@@ -200,51 +205,41 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
 
 #pragma mark - Tab strip
 
-static NSMapTable<NSWindow *, FinderiumTabStrip *> *FIStrips(void) {
-    static NSMapTable *strips;
+/// Keep the original window configuration so disabling tabs restores Finder.
+@interface FinderiumWindowChrome : NSObject
+@property (nonatomic, strong) FinderiumTabStrip *strip;
+@property (nonatomic, strong) NSTitlebarAccessoryViewController *accessory;
+@property (nonatomic) NSWindowToolbarStyle originalToolbarStyle;
+@property (nonatomic) NSWindowTitleVisibility originalTitleVisibility;
+@property (nonatomic, strong) NSMapTable<NSSplitViewItem *, NSNumber *> *sidebarLayouts;
+@property (nonatomic, strong) NSMapTable<NSView *, NSValue *> *sidebarInsets;
+@property (nonatomic, weak) NSToolbarItem *insertedFlexibleSpace;
+@property (nonatomic) BOOL attached;
+@property (nonatomic) BOOL updating;
+@property (nonatomic, strong) NSMapTable<NSTitlebarAccessoryViewController *, NSNumber *> *nativeAccessories;
+@end
+@implementation FinderiumWindowChrome
+@end
+
+static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
+    static NSMapTable *windows;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        strips = [NSMapTable weakToStrongObjectsMapTable];
-    });
-    return strips;
+    dispatch_once(&once, ^{ windows = [NSMapTable weakToStrongObjectsMapTable]; });
+    return windows;
 }
 
-int FIHiddenTabBarCount = -1;
-
-static BOOL FIContainsTabBar(NSView *root) {
-    if (!root) return NO;
-    NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
-    while (stack.count > 0) {
-        NSView *view = stack.lastObject;
-        [stack removeLastObject];
-        if ([NSStringFromClass(view.class).lowercaseString containsString:@"tabbar"]) return YES;
-        [stack addObjectsFromArray:view.subviews];
-    }
-    return NO;
-}
-
-/// AppKit adds its own accessory row for the tab bar as soon as a window has
-/// two tabs. That row is not wanted, so it is removed when found.
-void FIRemoveNativeTabRow(NSWindow *window) {
-    if (!window) return;
-    if (!FIFlag(@"hideNativeTabBar", YES)) return;
-    NSArray<NSTitlebarAccessoryViewController *> *accessories = window.titlebarAccessoryViewControllers;
-    for (NSInteger index = (NSInteger)accessories.count - 1; index >= 0; index--) {
-        NSTitlebarAccessoryViewController *controller = accessories[(NSUInteger)index];
-        if (!FIContainsTabBar(controller.view)) continue;
-        @try {
-            [window removeTitlebarAccessoryViewControllerAtIndex:(NSUInteger)index];
-        } @catch (NSException *exception) {
-        }
-    }
-}
+int FIHiddenTabBarCount = 0;
 
 static NSMenuItem *FIFindItemForKey(NSMenu *menu, NSString *key) {
+    [menu update];
     for (NSMenuItem *item in menu.itemArray) {
+        if (item.isHidden) continue;
         NSString *equivalent = item.keyEquivalent.lowercaseString;
         if (equivalent.length > 0 && [equivalent isEqualToString:key.lowercaseString]) {
             NSEventModifierFlags mask = item.keyEquivalentModifierMask;
-            if ((mask & NSEventModifierFlagCommand) && !(mask & NSEventModifierFlagShift)) return item;
+            NSEventModifierFlags modifiers = NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                NSEventModifierFlagControl | NSEventModifierFlagShift;
+            if ((mask & modifiers) == NSEventModifierFlagCommand && item.isEnabled) return item;
         }
         if (item.submenu) {
             NSMenuItem *found = FIFindItemForKey(item.submenu, key);
@@ -261,217 +256,257 @@ BOOL FIPerformMenuItemKey(NSString *key) {
     return [NSApp sendAction:item.action to:item.target from:item];
 }
 
-@implementation NSWindow (FinderiumAccessory)
-
-- (void)fi_addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)controller {
-    if (!FIFlag(@"hideNativeTabBar", YES)) {
-        [self fi_addTitlebarAccessoryViewController:controller];
+static void FIGroupCreatedTab(NSWindow *host, NSSet<NSWindow *> *before, NSUInteger attempt) {
+    NSMutableArray<NSWindow *> *created = [NSMutableArray array];
+    for (NSWindow *candidate in NSApp.windows) {
+        if (![before containsObject:candidate] && FIIsFolderWindow(candidate)) [created addObject:candidate];
+    }
+    if (created.count == 1 && [NSApp.windows containsObject:host]) {
+        NSWindow *tab = created.firstObject;
+        // Configure the new window before joining. Finder may instantiate it as
+        // a separate unified window even when its New Tab command was invoked.
+        FIAttachTabStrip(tab);
+        NSWindowTabGroup *group = host.tabGroup;
+        if (![group.windows containsObject:tab]) {
+            NSUInteger index = [group.windows indexOfObjectIdenticalTo:host];
+            if (index == NSNotFound) return;
+            [group insertWindow:tab atIndex:index + 1];
+        }
+        group.selectedWindow = tab;
+        [tab makeKeyAndOrderFront:nil];
+        FIAttachTabStrip(tab);
         return;
     }
-    if (FIContainsTabBar(controller.view)) return;
-    [self fi_addTitlebarAccessoryViewController:controller];
-}
-
-@end
-
-static NSView *FIFindSubview(NSView *root, NSString *namePart) {
-    NSString *lower = namePart.lowercaseString;
-    NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
-    while (stack.count > 0) {
-        NSView *view = stack.lastObject;
-        [stack removeLastObject];
-        if ([NSStringFromClass(view.class).lowercaseString containsString:lower]) return view;
-        [stack addObjectsFromArray:view.subviews];
-    }
-    return nil;
-}
-
-/// Turns Finder's own tab bar off, so its 36 pt row stops taking space.
-/// Without this, the hidden bar leaves an empty gap under the tab strip.
-void FIHideNativeTabRow(NSWindow *window) {
-    if (!window) return;
-    if (!FIFlag(@"hideNativeTabBar", YES)) return;
-    if (FIHiddenTabBarCount <= 0) return;
-    id controller = window.windowController;
-    if (!controller) return;
-    NSNumber *tries = objc_getAssociatedObject(window, "finderium.tabBarTries");
-    NSInteger attempt = tries.integerValue;
-    if (attempt >= 3) return;
-    objc_setAssociatedObject(window, "finderium.tabBarTries", @(attempt + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    SEL visible = NSSelectorFromString(@"isTabBarVisible");
-    if ([controller respondsToSelector:visible]) {
-        BOOL shown = false;
-        NSMethodSignature *signature = [controller methodSignatureForSelector:visible];
-        if (signature && signature.methodReturnLength == sizeof(BOOL)) {
-            NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
-            invocation.target = controller;
-            invocation.selector = visible;
-            [invocation invoke];
-            [invocation getReturnValue:&shown];
-        }
-        if (!shown) return;
-    }
-    SEL toggle = NSSelectorFromString(@"toggleTabBar:");
-    if ([controller respondsToSelector:toggle]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-        [controller performSelector:toggle withObject:nil];
-#pragma clang diagnostic pop
+    // Never merge an unrelated pre-existing window, or guess among several
+    // windows created concurrently. Allow asynchronous Finder creation to finish.
+    if (created.count == 0 && attempt < 10) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            FIGroupCreatedTab(host, before, attempt + 1);
+        });
     }
 }
 
-static NSMapTable<NSWindow *, NSNumber *> *FIRowInsets(void) {
-    static NSMapTable *insets;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ insets = [NSMapTable weakToStrongObjectsMapTable]; });
-    return insets;
+BOOL FIOpenNewTab(NSWindow *window) {
+    if (!FIIsFolderWindow(window) || window.attachedSheet || !FIFlag(@"tabsEnabled", YES)) return NO;
+    [window makeKeyAndOrderFront:nil];
+    NSSet<NSWindow *> *before = [NSSet setWithArray:NSApp.windows];
+    if (!FIPerformMenuItemKey(@"t")) return NO;
+    FIGroupCreatedTab(window, before, 0);
+    return YES;
 }
 
-/// Finder keeps its toolbar and the titlebar accessories in one column.
-/// Put the tab row on top, next to the traffic lights, and the toolbar under it.
-/// The row keeps the left edge of Finder's toolbar, so both rows line up.
-void FIRaiseTabRow(NSWindow *window) {
-    NSView *frameView = window.contentView.superview;
-    if (!frameView) return;
-    NSView *accessory = FIFindSubview(frameView, @"TitlebarAccessoryContainer");
-    NSView *toolbar = FIFindSubview(frameView, @"NSToolbarView");
-    if (!accessory || !toolbar) return;
-    NSView *board = accessory.superview;
-    NSView *column = toolbar.superview;
-    if (!board || !column) return;
-
-    // Finder keeps a second accessory row for its own tab bar. It is hidden and
-    // collapsed here, otherwise it leaves a 36 pt gap under the tabs.
-    Class accessoryClass = NSClassFromString(@"NSTitlebarAccessoryContainerView");
-    for (NSView *sibling in board.subviews) {
-        if (sibling == accessory) continue;
-        if (accessoryClass && ![sibling isKindOfClass:accessoryClass]) continue;
-        if (!sibling.hidden) sibling.hidden = YES;
-        if (!objc_getAssociatedObject(sibling, "finderium.collapsed")) {
-            objc_setAssociatedObject(sibling, "finderium.collapsed", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            NSLayoutConstraint *zero = [sibling.heightAnchor constraintEqualToConstant:0];
-            zero.priority = NSLayoutPriorityDefaultHigh;
-            zero.active = YES;
-        }
-    }
-
-    CGFloat columnHeight = NSHeight(column.bounds);
-    CGFloat boardHeight = NSHeight(board.bounds);
-    CGFloat toolbarHeight = NSHeight(toolbar.frame);
-    if (columnHeight < boardHeight + toolbarHeight - 1.0) return;
-
-    NSNumber *saved = [FIRowInsets() objectForKey:window];
-    if (!saved) {
-        CGFloat natural = NSMinX(board.frame);
-        if (natural <= 78.0) natural = 78.0;
-        saved = @(natural);
-        [FIRowInsets() setObject:saved forKey:window];
-    }
-    CGFloat left = saved.doubleValue;
-
-    // Tab row on top of the column, toolbar right under it.
-    NSRect boardRect = NSMakeRect(left, columnHeight - boardHeight,
-                                  NSWidth(column.bounds) - left - 4.0, boardHeight);
-    if (!NSEqualRects(board.frame, boardRect)) board.frame = boardRect;
-
-    NSRect toolbarRect = toolbar.frame;
-    toolbarRect.origin.y = columnHeight - boardHeight - toolbarHeight;
-    if (!NSEqualRects(toolbar.frame, toolbarRect)) toolbar.frame = toolbarRect;
-}
-
+/// Only read the frame hierarchy for diagnostics; never move AppKit's views.
 NSString *FIWindowLayoutReport(NSWindow *window) {
-    if (!window) return @"";
-    NSView *frameView = window.contentView.superview;
-    NSMutableString *report = [NSMutableString stringWithFormat:@"content=%@", NSStringFromRect(window.contentView.frame)];
-    for (NSView *subview in frameView.subviews) {
-        CGFloat top = NSMaxY(subview.frame);
-        [report appendFormat:@" | %@ %.0fx%.0f@%.0f,%.0f(top=%.0f)",
-            NSStringFromClass(subview.class), NSWidth(subview.frame), NSHeight(subview.frame),
-            NSMinX(subview.frame), NSMinY(subview.frame), top];
-        if ([subview isKindOfClass:NSClassFromString(@"NSTitlebarContainerView")]) {
-            NSView *toolbar = FIFindSubview(subview, @"NSToolbarView");
-            NSView *accessory = FIFindSubview(subview, @"TitlebarAccessoryContainer");
-            [report appendFormat:@" [toolbar=%@ accessory=%@]",
-                toolbar ? NSStringFromRect(toolbar.frame) : @"-",
-                accessory ? NSStringFromRect(accessory.frame) : @"-"];
-            for (NSView *inner in subview.subviews) {
-                [report appendFormat:@" >>%@ %.0fx%.0f@%.0f,%.0f",
-                    NSStringFromClass(inner.class), NSWidth(inner.frame), NSHeight(inner.frame),
-                    NSMinX(inner.frame), NSMinY(inner.frame)];
-                for (NSView *deep in inner.subviews) {
-                    [report appendFormat:@" >>>%@ %.0fx%.0f@%.0f,%.0f",
-                        NSStringFromClass(deep.class), NSWidth(deep.frame), NSHeight(deep.frame),
-                        NSMinX(deep.frame), NSMinY(deep.frame)];
-                    for (NSView *deeper in deep.subviews) {
-                        [report appendFormat:@" >>>>%@ %.0fx%.0f@%.0f,%.0f",
-                            NSStringFromClass(deeper.class), NSWidth(deeper.frame), NSHeight(deeper.frame),
-                            NSMinX(deeper.frame), NSMinY(deeper.frame)];
-                    }
+    FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
+    if (!chrome) return @"native";
+    NSRect rect = [chrome.strip convertRect:chrome.strip.bounds toView:nil];
+    return [NSString stringWithFormat:@"window=%ld groupTabs=%lu sidebars=%lu toolbarStyle=%ld fullSize=%d strip=%@ content=%@ contentLayout=%@ items=%@",
+        (long)window.windowNumber, (unsigned long)window.tabGroup.windows.count,
+        (unsigned long)chrome.sidebarLayouts.count,
+        (long)window.toolbarStyle, (window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0,
+        NSStringFromRect(rect), NSStringFromRect(window.contentView.frame), NSStringFromRect(window.contentLayoutRect),
+        [window.toolbar.itemIdentifiers componentsJoinedByString:@","]];
+}
+
+void FIHideNativeTabBar(NSWindow *window) {
+    if (!FIFlag(@"tabsEnabled", YES) || !FIFlag(@"hideNativeTabBar", YES)) return;
+    FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
+    if (!chrome.attached) return;
+    FIHiddenTabBarCount = 0;
+    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers) {
+        if (accessory == chrome.accessory || accessory.layoutAttribute != NSLayoutAttributeBottom) continue;
+        NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:accessory.view];
+        BOOL containsNativeTabs = NO;
+        while (views.count) {
+            NSView *view = views.lastObject;
+            [views removeLastObject];
+            if ([NSStringFromClass(view.class).lowercaseString containsString:@"tabbar"]) {
+                containsNativeTabs = YES;
+                break;
+            }
+            [views addObjectsFromArray:view.subviews];
+        }
+        if (!containsNativeTabs) continue;
+        if (![chrome.nativeAccessories objectForKey:accessory]) {
+            [chrome.nativeAccessories setObject:@(accessory.isHidden) forKey:accessory];
+        }
+        // AppKit requires its native bar when there are multiple tabs. The public
+        // accessory API collapses that row without removing it or changing its views.
+        accessory.hidden = YES;
+        FIHiddenTabBarCount++;
+    }
+}
+
+static void FIRestoreNativeAccessories(FinderiumWindowChrome *chrome) {
+    for (NSTitlebarAccessoryViewController *accessory in chrome.nativeAccessories) {
+        accessory.hidden = [[chrome.nativeAccessories objectForKey:accessory] boolValue];
+    }
+    [chrome.nativeAccessories removeAllObjects];
+}
+
+void FIAttachTabStrip(NSWindow *window) {
+    if (!FIIsFolderWindow(window)) return;
+    FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
+    if (chrome.updating) return;
+    NSRect originalFrame = window.frame;
+    if (!FIFlag(@"tabsEnabled", YES)) {
+        if (!chrome.attached) return;
+        chrome.updating = YES;
+        NSUInteger index = [window.titlebarAccessoryViewControllers indexOfObjectIdenticalTo:chrome.accessory];
+        if (index != NSNotFound) [window removeTitlebarAccessoryViewControllerAtIndex:index];
+        window.toolbarStyle = chrome.originalToolbarStyle;
+        window.titleVisibility = chrome.originalTitleVisibility;
+        for (NSSplitViewItem *item in chrome.sidebarLayouts) {
+            item.allowsFullHeightLayout = [[chrome.sidebarLayouts objectForKey:item] boolValue];
+        }
+        [chrome.sidebarLayouts removeAllObjects];
+        for (NSView *view in chrome.sidebarInsets) {
+            NSEdgeInsets insets;
+            [[chrome.sidebarInsets objectForKey:view] getValue:&insets size:sizeof(insets)];
+            view.additionalSafeAreaInsets = insets;
+        }
+        [chrome.sidebarInsets removeAllObjects];
+        NSUInteger spaceIndex = [window.toolbar.items indexOfObjectIdenticalTo:chrome.insertedFlexibleSpace];
+        if (spaceIndex != NSNotFound) [window.toolbar removeItemAtIndex:spaceIndex];
+        chrome.insertedFlexibleSpace = nil;
+        chrome.attached = NO;
+        FIRestoreNativeAccessories(chrome);
+        if (!NSEqualRects(window.frame, originalFrame)) [window setFrame:originalFrame display:NO];
+        chrome.updating = NO;
+        return;
+    }
+    if (!chrome) {
+        chrome = [FinderiumWindowChrome new];
+        chrome.nativeAccessories = [NSMapTable weakToStrongObjectsMapTable];
+        chrome.sidebarLayouts = [NSMapTable weakToStrongObjectsMapTable];
+        chrome.sidebarInsets = [NSMapTable weakToStrongObjectsMapTable];
+        [FIWindowChromes() setObject:chrome forKey:window];
+        chrome.strip = [[FinderiumTabStrip alloc] initWithHostWindow:window];
+        chrome.accessory = [NSTitlebarAccessoryViewController new];
+        chrome.accessory.view = chrome.strip;
+        // Expanded puts this accessory in the title row ABOVE the native toolbar.
+        chrome.accessory.layoutAttribute = NSLayoutAttributeRight;
+    }
+    chrome.updating = YES;
+    if (!chrome.attached) {
+        chrome.originalToolbarStyle = window.toolbarStyle;
+        chrome.originalTitleVisibility = window.titleVisibility;
+        window.toolbarStyle = NSWindowToolbarStyleExpanded;
+        window.titleVisibility = NSWindowTitleHidden;
+        [window addTitlebarAccessoryViewController:chrome.accessory];
+        chrome.attached = YES;
+    }
+    // Finder may reset its window configuration after tab changes.
+    if (window.toolbarStyle != NSWindowToolbarStyleExpanded) window.toolbarStyle = NSWindowToolbarStyleExpanded;
+    if (window.titleVisibility != NSWindowTitleHidden) window.titleVisibility = NSWindowTitleHidden;
+    // Never change styleMask on a live tab. Rebuilding its frame can detach it
+    // from the native tab group. Control only the sidebar's documented layout.
+    NSMutableArray<NSViewController *> *controllers = [NSMutableArray array];
+    if (window.contentViewController) [controllers addObject:window.contentViewController];
+    // Finder can own its content controllers outside NSWindow's controller
+    // property. Discover those via public responder/delegate relationships too.
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    if (window.contentView) [views addObject:window.contentView];
+    while (views.count) {
+        NSView *view = views.lastObject;
+        [views removeLastObject];
+        if ([view.nextResponder isKindOfClass:NSViewController.class]) {
+            [controllers addObject:(NSViewController *)view.nextResponder];
+        }
+        if ([view isKindOfClass:NSSplitView.class]) {
+            id delegate = ((NSSplitView *)view).delegate;
+            if ([delegate isKindOfClass:NSViewController.class]) [controllers addObject:delegate];
+        }
+        [views addObjectsFromArray:view.subviews];
+    }
+    NSHashTable<NSViewController *> *visited = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    while (controllers.count) {
+        NSViewController *controller = controllers.lastObject;
+        [controllers removeLastObject];
+        if ([visited containsObject:controller]) continue;
+        [visited addObject:controller];
+        if ([controller isKindOfClass:NSSplitViewController.class]) {
+            for (NSSplitViewItem *item in ((NSSplitViewController *)controller).splitViewItems) {
+                if (item.behavior != NSSplitViewItemBehaviorSidebar) continue;
+                if (![chrome.sidebarLayouts objectForKey:item]) {
+                    [chrome.sidebarLayouts setObject:@(item.allowsFullHeightLayout) forKey:item];
+                }
+                item.allowsFullHeightLayout = NO;
+                NSView *view = item.viewController.view;
+                if (![chrome.sidebarInsets objectForKey:view]) {
+                    NSEdgeInsets insets = view.additionalSafeAreaInsets;
+                    [chrome.sidebarInsets setObject:[NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)] forKey:view];
                 }
             }
         }
+        [controllers addObjectsFromArray:controller.childViewControllers];
     }
-    return report;
-}
-
-/// Finder draws its own tab bar. The strip replaces it.
-/// AppKit puts the tab bar deep inside the window frame, so walk the whole tree
-/// and repeat on every strip refresh: Finder shows it again when tabs change.
-void FIHideNativeTabBar(NSWindow *window) {
-    if (!window) return;
-    if (!FIFlag(@"hideNativeTabBar", YES)) return;
-    NSView *root = window.contentView.superview ?: window.contentView;
-    if (!root) return;
-    int found = 0;
-    NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
-    while (stack.count > 0) {
-        NSView *view = stack.lastObject;
-        [stack removeLastObject];
-        NSString *className = NSStringFromClass(view.class).lowercaseString;
-        if ([className containsString:@"tabbar"] &&
-            ![view isKindOfClass:[FinderiumTabStrip class]]) {
-            found++;
-            if (!view.hidden) view.hidden = YES;
-            continue;
+    // Expanded toolbars do not supply Finder's implicit spacing around the
+    // inline title. Add an AppKit spacer so view/share/search stay on the right.
+    NSArray<NSToolbarItem *> *items = window.toolbar.items;
+    if (!chrome.insertedFlexibleSpace && items.count > 1) {
+        NSUInteger back = NSNotFound;
+        BOOL hasSpace = NO;
+        for (NSUInteger i = 0; i < items.count; i++) {
+            if ([items[i].itemIdentifier isEqualToString:@"com.apple.finder.BACK"]) back = i;
+            if ([items[i].itemIdentifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier]) hasSpace = YES;
         }
-        [stack addObjectsFromArray:view.subviews];
-    }
-    FIHiddenTabBarCount = found;
-}
-
-/// One row, created once per window, under Finder's toolbar. The toolbar stays
-/// untouched: moving or hiding it breaks Finder's own tab handling.
-void FIAttachTabStrip(NSWindow *window) {
-    if (!window) return;
-    if (!FIIsFolderWindow(window)) return;
-    if (!FIFlag(@"tabsEnabled", YES)) return;
-
-    FinderiumTabStrip *strip = [FIStrips() objectForKey:window];
-    if (!strip) {
-        strip = [[FinderiumTabStrip alloc] initWithHostWindow:window];
-        NSTitlebarAccessoryViewController *accessory = [NSTitlebarAccessoryViewController new];
-        accessory.view = strip;
-        accessory.layoutAttribute = NSLayoutAttributeBottom;
-        accessory.fullScreenMinHeight = 36.0;
-        @try {
-            [window addTitlebarAccessoryViewController:accessory];
-        } @catch (NSException *exception) {
-            return;
+        if (back != NSNotFound && !hasSpace) {
+            BOOL autosaves = window.toolbar.autosavesConfiguration;
+            window.toolbar.autosavesConfiguration = NO;
+            [window.toolbar insertItemWithItemIdentifier:NSToolbarFlexibleSpaceItemIdentifier atIndex:back + 1];
+            chrome.insertedFlexibleSpace = window.toolbar.items[back + 1];
+            window.toolbar.autosavesConfiguration = autosaves;
         }
-        strip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [FIStrips() setObject:strip forKey:window];
     }
+
+    CGFloat leading = 12.0;
+    for (NSNumber *type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
+        NSButton *button = [window standardWindowButton:type.integerValue];
+        if (!button || button.isHiddenOrHasHiddenAncestor) continue;
+        NSRect rect = [button convertRect:button.bounds toView:nil];
+        leading = MAX(leading, NSMaxX(rect) + 14.0);
+    }
+    // Keep every tab, including its left shoulder, over the file area rather
+    // than over the sidebar. Measure in window coordinates so resizing the
+    // sidebar or hiding it does not depend on a fixed pixel offset.
+    for (NSSplitViewItem *item in chrome.sidebarLayouts) {
+        NSView *sidebar = item.viewController.view;
+        if (item.isCollapsed || sidebar.window != window || sidebar.isHiddenOrHasHiddenAncestor) continue;
+        NSRect rect = [sidebar convertRect:sidebar.bounds toView:nil];
+        if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0) continue;
+        // A sidebar in the right half of Dual Mode must not shift the whole row.
+        if (NSMinX(rect) > NSMinX(window.contentLayoutRect) + 1.0) continue;
+        leading = MAX(leading, NSMaxX(rect));
+    }
+    // AppKit observes accessory width and lays it out; no private frame changes.
+    CGFloat width = MAX(0.0, NSWidth(window.frame) - leading - 10.0);
+    [chrome.strip setFrameSize:NSMakeSize(width, NSHeight(chrome.strip.frame))];
+    if (!FIFlag(@"hideNativeTabBar", YES)) FIRestoreNativeAccessories(chrome);
     FIHideNativeTabBar(window);
-    FIRemoveNativeTabRow(window);
-    FIRaiseTabRow(window);
-    [strip refresh];
+    // Changing toolbar style can resize an AppKit window
+    // to preserve its old content size. Keep the user's outer window unchanged.
+    if (!NSEqualRects(window.frame, originalFrame)) [window setFrame:originalFrame display:NO];
+    [window.contentView layoutSubtreeIfNeeded];
+    for (NSView *view in chrome.sidebarInsets) {
+        if (view.window != window) continue;
+        NSEdgeInsets original;
+        [[chrome.sidebarInsets objectForKey:view] getValue:&original size:sizeof(original)];
+        NSEdgeInsets insets = view.additionalSafeAreaInsets;
+        NSRect safe = [view convertRect:view.safeAreaRect toView:nil];
+        CGFloat baseline = NSMaxY(safe) + insets.top - original.top;
+        insets.top = original.top + MAX(0, baseline - NSMaxY(window.contentLayoutRect));
+        view.additionalSafeAreaInsets = insets;
+    }
+    [chrome.strip refresh];
+    chrome.updating = NO;
 }
 
 #pragma mark - Keyboard
 
 typedef NS_ENUM(NSInteger, FIAction) {
     FIActionNone = 0,
+    FIActionNewTab,
     FIActionToggleDual,
     FIActionSwitchPane,
     FIActionNextTab,
@@ -501,6 +536,7 @@ static FIAction FIActionForKey(NSString *key, NSEventModifierFlags flags, NSInte
     BOOL control = (flags & NSEventModifierFlagControl) != 0;
     BOOL shift = (flags & NSEventModifierFlagShift) != 0;
     if (command && !option && !control && !shift) {
+        if ([key isEqualToString:@"t"]) return FIActionNewTab;
         if ([key isEqualToString:@"u"]) return FIActionToggleDual;
         if ([key isEqualToString:@"x"]) return FIActionCut;
         if ([key isEqualToString:@"c"]) return FIActionCopy;
@@ -534,6 +570,8 @@ static NSEvent *FIDispatchKey(NSEvent *event, NSWindow *window) {
     if (window.attachedSheet) return event;
 
     switch (action) {
+        case FIActionNewTab:
+            return FIOpenNewTab(window) ? nil : event;
         case FIActionToggleDual:
             return [FinderiumDualMode toggleForWindow:window] ? nil : event;
         case FIActionSwitchPane:
@@ -572,18 +610,6 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 
 
 
-@implementation NSObject (FinderiumTabBar)
-
-/// Finder asks its window controller whether the tab bar is visible. Answering
-/// no keeps its own tab row from being created, so no second row ever appears.
-- (BOOL)fi_isTabBarVisible {
-    return NO;
-}
-
-@end
-
-
-
 @implementation NSWindow (Finderium)
 
 - (void)fi_orderFront:(id)sender {
@@ -606,23 +632,6 @@ static void FIInstall(void) {
 
     FISwizzle([NSWindow class], @selector(orderFront:), @selector(fi_orderFront:));
     FISwizzle([NSWindow class], @selector(makeKeyAndOrderFront:), @selector(fi_makeKeyAndOrderFront:));
-    FISwizzle([NSWindow class], @selector(addTitlebarAccessoryViewController:),
-              @selector(fi_addTitlebarAccessoryViewController:));
-
-
-
-    int classCount = objc_getClassList(NULL, 0);
-    if (classCount > 0) {
-        Class *classes = (Class *)malloc(sizeof(Class) * (size_t)classCount);
-        classCount = objc_getClassList(classes, classCount);
-        for (int i = 0; i < classCount; i++) {
-            const char *name = class_getName(classes[i]);
-            if (!name || !strstr(name, "BrowserWindowController")) continue;
-            if (!class_getInstanceMethod(classes[i], @selector(isTabBarVisible))) continue;
-            FISwizzle(classes[i], @selector(isTabBarVisible), @selector(fi_isTabBarVisible));
-        }
-        free(classes);
-    }
 
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                           handler:^NSEvent *(NSEvent *event) {
@@ -630,6 +639,20 @@ static void FIInstall(void) {
     }];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:NSSplitViewDidResizeSubviewsNotification object:nil
+        queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+            if ([note.object isKindOfClass:NSView.class]) FIAttachTabStrip(((NSView *)note.object).window);
+        }];
+    for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidBecomeKeyNotification,
+                                     NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
+        [center addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
+                       usingBlock:^(NSNotification *note) { FIAttachTabStrip(note.object); }];
+    }
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"com.finderium.preferencesChanged"
+        object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+            CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
+        }];
     [center addObserverForName:NSWindowWillCloseNotification
                         object:nil
                          queue:[NSOperationQueue mainQueue]

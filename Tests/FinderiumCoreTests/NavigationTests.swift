@@ -41,6 +41,7 @@ struct NavigationTests {
     }
     static func testShortcutTable() {
         let profile = ShortcutProfile()
+        precondition(profile.action(for: KeyCombo(key: "t", command: true)) == .newTab)
         precondition(profile.action(for: KeyCombo(key: "u", command: true)) == .toggleDualMode)
         precondition(profile.action(for: KeyCombo(key: "tab", option: true)) == .switchActivePane)
         precondition(profile.action(for: KeyCombo(key: "tab", control: true)) == .nextTab)

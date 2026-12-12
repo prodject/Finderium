@@ -18,6 +18,7 @@ public struct KeyCombo: Equatable, Hashable {
 }
 
 public enum ShortcutAction: Equatable {
+    case newTab
     case toggleDualMode
     case switchActivePane
     case nextTab
@@ -43,6 +44,7 @@ public struct ShortcutProfile: Equatable {
 
     public func action(for combo: KeyCombo) -> ShortcutAction? {
         switch (combo.key, combo.command, combo.option, combo.control, combo.shift) {
+        case ("t", true, false, false, false): return .newTab
         case ("u", true, false, false, false): return .toggleDualMode
         case ("tab", false, true, false, false): return .switchActivePane
         case ("tab", false, false, true, false): return .nextTab

@@ -34,8 +34,7 @@ void FIAttachTabStrip(NSWindow *window);
 void FIHideNativeTabBar(NSWindow *window);
 extern int FIHiddenTabBarCount;
 NSString *FIWindowLayoutReport(NSWindow *window);
-void FIRaiseTabRow(NSWindow *window);
-void FIHideNativeTabRow(NSWindow *window);
 BOOL FIPerformMenuItemKey(NSString *key);
+BOOL FIOpenNewTab(NSWindow *window);
 
 NS_ASSUME_NONNULL_END

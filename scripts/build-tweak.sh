@@ -20,7 +20,7 @@ echo "Building Finderium.bundle"
     "$ROOT/Tweak/FinderiumChrome.m" \
     "$ROOT/Tweak/FinderiumDualMode.m" \
     -o "$BUILD/Finderium.bundle/Contents/MacOS/Finderium" \
-    -framework Cocoa -framework ApplicationServices
+    -framework Cocoa -framework ApplicationServices -framework UniformTypeIdentifiers
 
 echo "Building Finderium.osax"
 "$CC" "${FLAGS[@]}" -bundle \
@@ -30,6 +30,14 @@ echo "Building Finderium.osax"
 
 cp "$ROOT/Tweak/Info-bundle.plist" "$BUILD/Finderium.bundle/Contents/Info.plist"
 cp "$ROOT/Tweak/Info-osax.plist" "$BUILD/Finderium.osax/Contents/Info.plist"
+
+# OSAX resolves a C export by this name, not a method on NSPrincipalClass.
+HANDLER="$(/usr/libexec/PlistBuddy -c 'Print :OSAXHandlers:Events:FINIinit:Handler' "$BUILD/Finderium.osax/Contents/Info.plist")"
+if ! xcrun nm -gU "$BUILD/Finderium.osax/Contents/MacOS/FinderiumInjector" \
+    | awk -v symbol="_$HANDLER" '$NF == symbol { found = 1 } END { exit !found }'; then
+    echo "ERROR: OSAX handler $HANDLER is not exported" >&2
+    exit 1
+fi
 
 echo "Signing (adhoc, hardened runtime)"
 codesign --force --sign - --entitlements "$ROOT/Tweak/Finderium.entitlements" --options runtime \

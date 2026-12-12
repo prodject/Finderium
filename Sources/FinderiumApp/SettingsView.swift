@@ -153,6 +153,10 @@ final class SettingsViewController: NSViewController {
     @objc private func toggleChanged(_ sender: NSButton) {
         guard let key = sender.identifier?.rawValue else { return }
         FinderiumDefaults.defaults().set(sender.state == .on, forKey: key)
+        DistributedNotificationCenter.default().postNotificationName(
+            NSNotification.Name("com.finderium.preferencesChanged"), object: nil,
+            userInfo: nil, deliverImmediately: true
+        )
     }
 
     @objc private func install() {
