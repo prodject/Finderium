@@ -13,6 +13,24 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
         [NSImageSymbolConfiguration configurationWithPointSize:size weight:NSFontWeightMedium]] ?: image;
 }
 
+@interface FinderiumTabBackdrop : NSView
+@end
+@implementation FinderiumTabBackdrop
+- (void)drawRect:(NSRect)dirtyRect {
+    // A continuous rail below the tabs, with transparent space around their
+    // curved shoulders. A full-height material here forms a second rounded
+    // silhouette that protrudes beside the first tab.
+    NSRect rail = self.bounds;
+    rail.size.height = MIN(2, NSHeight(rail));
+    NSGradient *shade = [[NSGradient alloc] initWithStartingColor:
+        [NSColor.separatorColor colorWithAlphaComponent:0.22]
+        endingColor:NSColor.clearColor];
+    [shade drawInRect:rail angle:90];
+}
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)isAccessibilityElement { return NO; }
+@end
+
 @interface FinderiumTabView : NSView
 @property (nonatomic, strong) NSTextField *label;
 @property (nonatomic, strong) NSImageView *iconView;
@@ -86,13 +104,27 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 
 - (void)drawRect:(NSRect)dirtyRect {
     NSBezierPath *outline = [self tabOutline];
-    NSColor *fill = self.selected ? [NSColor.windowBackgroundColor colorWithAlphaComponent:0.96]
-        : [NSColor.labelColor colorWithAlphaComponent:self.hovered ? 0.10 : 0.035];
-    [fill setFill];
+    BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+    NSColor *base = dark ? [NSColor colorWithWhite:self.selected ? 0.19 : 0.13 alpha:self.selected ? 0.92 : 0.65]
+        : [NSColor colorWithWhite:1 alpha:self.selected ? 0.96 : 0.50];
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:self.selected ? 0.23 : 0.10];
+    shadow.shadowBlurRadius = self.selected ? 5 : 2;
+    shadow.shadowOffset = NSMakeSize(0,-1);
+    [shadow set];
+    [base setFill];
     [outline fill];
-    [[NSColor.separatorColor colorWithAlphaComponent:self.selected ? 0.55 : 0.25] setStroke];
+    [NSGraphicsContext restoreGraphicsState];
+    NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:
+        [NSColor.whiteColor colorWithAlphaComponent:dark ? 0.015 : 0.03]
+        endingColor:[NSColor.whiteColor colorWithAlphaComponent:self.selected ? 0.15 : self.hovered ? 0.13 : 0.065]];
+    [sheen drawInBezierPath:outline angle:90];
+    [(dark ? [NSColor.whiteColor colorWithAlphaComponent:self.selected ? 0.30 : 0.14]
+        : [NSColor.blackColor colorWithAlphaComponent:self.selected ? 0.19 : 0.10]) setStroke];
     outline.lineWidth = 0.5;
-    [outline stroke]; // No bottom stroke: active tab flows into the toolbar.
+    [outline stroke]; // Open bottom joins the active tab to the control surface.
     if (self.paired) {
         [NSColor.separatorColor setStroke];
         NSBezierPath *separator = [NSBezierPath bezierPath];
@@ -159,6 +191,7 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @property (nonatomic, strong) NSMutableArray<FinderiumTabView *> *tabs;
 @property (nonatomic, strong) NSScrollView *scrollView;
 @property (nonatomic, strong) NSView *tabContainer;
+@property (nonatomic, strong) FinderiumTabBackdrop *backdrop;
 @property (nonatomic, strong) NSButton *plusButton;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, weak) NSWindow *previousSelection;
@@ -177,6 +210,10 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
     self.autoresizingMask = NSViewNotSizable;
     [self setAccessibilityRole:NSAccessibilityTabGroupRole];
     [self setAccessibilityLabel:@"Вкладки Finder"];
+
+    _backdrop = [[FinderiumTabBackdrop alloc] initWithFrame:self.bounds];
+    _backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:_backdrop];
 
     _tabContainer = [[NSView alloc] initWithFrame:NSZeroRect];
     _scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
@@ -308,8 +345,8 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
     [FinderiumDualMode refreshAll];
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.12 service=%d tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
-        getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.19 service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+        getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
         [FinderiumDualMode layoutReportForWindow:host]];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }

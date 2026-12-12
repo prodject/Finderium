@@ -4,6 +4,27 @@ static void Settle(void);
 
 // Exercise the actual AppKit integration without injecting into Finder or
 // changing user preferences. The test binary uses a separate preference suite.
+static BOOL FIRefreshingChrome;
+static void FIRefreshChromeForTest(NSWindow *window) {
+    FIRefreshingChrome = YES;
+    @try { FIAttachTabStrip(window); }
+    @finally { FIRefreshingChrome = NO; }
+}
+#define FIAttachTabStrip(window) FIRefreshChromeForTest(window)
+
+// Finder uses one toolbar family for both existing and newly created windows.
+// A layout refresh must never change its persistence policy after initialization.
+@interface FISharedToolbar : NSToolbar
+@property NSUInteger persistenceWrites;
+@end
+@implementation FISharedToolbar
+- (void)setAutosavesConfiguration:(BOOL)value {
+    NSAssert(!FIRefreshingChrome, @"Live toolbar persistence was changed during chrome refresh");
+    [super setAutosavesConfiguration:value];
+    self.persistenceWrites++;
+}
+@end
+
 @interface FITestBrowserWindow : NSWindow
 @end
 @implementation FITestBrowserWindow
@@ -30,7 +51,8 @@ static void Settle(void);
         backing:NSBackingStoreBuffered defer:NO];
     self.createdWindow.releasedWhenClosed = NO;
     self.createdWindow.toolbarStyle = NSWindowToolbarStyleUnified;
-    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"test.created-tab"];
+    NSToolbar *toolbar = [[FISharedToolbar alloc] initWithIdentifier:@"FinderiumRegression.SharedBrowser"];
+    toolbar.autosavesConfiguration = YES;
     toolbar.delegate = self.host.toolbar.delegate;
     toolbar.displayMode = NSToolbarDisplayModeIconOnly;
     self.createdWindow.toolbar = toolbar;
@@ -47,7 +69,7 @@ static void Settle(void);
 @end
 @implementation FITestToolbar
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
-    return @[@"com.apple.finder.BACK", @"folder", @"views", @"search"];
+    return @[@"com.apple.finder.BACK", NSToolbarSpaceItemIdentifier, @"folder", NSToolbarSpaceItemIdentifier, @"views", NSToolbarSpaceItemIdentifier, @"search"];
 }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     return [self toolbarAllowedItemIdentifiers:toolbar];
@@ -57,6 +79,7 @@ static void Settle(void);
     if ([identifier isEqual:@"search"]) return [[NSSearchToolbarItem alloc] initWithItemIdentifier:identifier];
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
     if ([identifier isEqual:@"com.apple.finder.BACK"]) {
+        item.navigational = YES;
         item.view = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.left" accessibilityDescription:@"Назад"] target:nil action:nil];
     } else if ([identifier isEqual:@"folder"]) {
         item.view = [NSTextField labelWithString:@"Projects · native toolbar"];
@@ -93,7 +116,8 @@ static NSView *Find(NSView *root, NSString *name) {
 }
 static FinderiumTabStrip *Strip(NSWindow *window) {
     for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers) {
-        if ([accessory.view isKindOfClass:FinderiumTabStrip.class]) return (FinderiumTabStrip *)accessory.view;
+        FinderiumTabStrip *strip = (FinderiumTabStrip *)Find(accessory.view, @"FinderiumTabStrip");
+        if (strip) return strip;
     }
     return nil;
 }
@@ -116,8 +140,19 @@ static void AddSidebar(NSWindow *window) {
 }
 static void VerifyGeometry(NSWindow *window) {
     NSRect originalFrame = window.frame;
+    NSUInteger persistenceWrites = [(FISharedToolbar *)window.toolbar persistenceWrites];
     FIAttachTabStrip(window);
     Settle();
+    Check([(FISharedToolbar *)window.toolbar persistenceWrites] == persistenceWrites, @"Deferred alignment changed toolbar persistence");
+    NSUInteger spaces = 0;
+    for (NSString *identifier in window.toolbar.itemIdentifiers) if ([identifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier]) spaces++;
+    Check(spaces == 1, @"Expected exactly one native flexible space");
+    for (NSToolbarItem *item in window.toolbar.visibleItems) {
+        if ([item.itemIdentifier isEqualToString:@"search"] && item.view.window == window && NSWidth(window.frame) >= 900) {
+            NSRect search = [item.view convertRect:item.view.bounds toView:nil];
+            Check(NSMaxX(search) >= NSWidth(window.frame) - 40, @"Search is not aligned with the right edge");
+        }
+    }
     Check(NSEqualRects(window.frame, originalFrame), @"Applying chrome resized the user's window");
     FinderiumTabStrip *strip = Strip(window);
     Check(strip != nil, @"Tab strip missing");
@@ -126,24 +161,57 @@ static void VerifyGeometry(NSWindow *window) {
     Check(toolbar != nil, @"Native toolbar missing");
     NSRect tools = [toolbar convertRect:toolbar.bounds toView:nil];
     Check(NSHeight(tools) >= 30, @"Test toolbar has no real controls");
-    Check(NSMinY(tabs) >= NSMaxY(tools) - 0.5, @"Tabs overlap native toolbar");
+    NSView *surface = Find(toolbar, @"FinderiumToolbarBackdrop");
+    Check(surface != nil && surface.superview == toolbar, @"Dedicated toolbar surface is missing");
+    Check([surface hitTest:NSMakePoint(10,10)] == nil, @"Toolbar decoration intercepts control clicks");
+    NSView *tabSurface = Find(strip, @"FinderiumTabBackdrop");
+    Check(tabSurface != nil && [tabSurface hitTest:NSMakePoint(10,10)] == nil, @"Tab backing is missing or intercepts clicks");
+    NSView *searchField = Find(toolbar, @"NSSearchField");
+    if (NSWidth(window.frame) >= 900) {
+        Check(searchField != nil, @"Native search field is missing");
+        NSRect search = [searchField convertRect:searchField.bounds toView:nil];
+        Check(NSMaxX(search) >= NSWidth(window.frame) - 20, [NSString stringWithFormat:@"Toolbar is centered instead of right-aligned: search=%@ window=%@", NSStringFromRect(search), NSStringFromRect(window.frame)]);
+        Check(NSMaxX(search) <= NSWidth(window.frame) - 8, @"Right-aligned toolbar overflows the window edge");
+    }
+    Check(NSMinY(tabs) >= NSMaxY(tools) - 0.5, [NSString stringWithFormat:@"Tabs overlap toolbar: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(tools)]);
     Check((window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0,
         @"Applying chrome changed the window frame style");
     NSSplitViewController *split = (NSSplitViewController *)window.contentViewController;
     if ([split isKindOfClass:NSSplitViewController.class]) {
         NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
         NSRect sidebarRect = [sidebar convertRect:sidebar.safeAreaRect toView:nil];
-        Check(NSMaxY(sidebarRect) <= NSMinY(tools) + 0.5, @"Full-height sidebar covers the header");
+        Check(NSMaxY(sidebarRect) <= NSMinY(tools) + 0.5, [NSString stringWithFormat:@"Full-height sidebar covers header: sidebar=%@ tools=%@ inset=%.1f content=%@",NSStringFromRect(sidebarRect),NSStringFromRect(tools),sidebar.additionalSafeAreaInsets.top,NSStringFromRect(window.contentLayoutRect)]);
         if (!split.splitViewItems.firstObject.isCollapsed) {
             NSRect sidebarBounds = [sidebar convertRect:sidebar.bounds toView:nil];
             Check(NSMinX(tabs) >= NSMaxX(sidebarBounds), @"Tabs extend over the sidebar");
+            NSRect panel = [surface convertRect:surface.bounds toView:nil];
+            Check(NSMinX(panel) >= NSMaxX(sidebarBounds) - 0.5, @"Toolbar backdrop extends over the sidebar");
+        }
+    }
+    Check([window.toolbar.delegate isKindOfClass:FITestToolbar.class], @"Chrome replaced the native toolbar delegate");
+    Check(![window.toolbar.itemIdentifiers containsObject:@"com.finderium.sidebar-spacing"], @"Chrome inserted a shared custom toolbar item");
+    for (NSToolbarItem *item in window.toolbar.items) {
+        if ([item.itemIdentifier isEqualToString:@"com.apple.finder.BACK"]) Check(!item.isNavigational, @"Back remains in the sidebar section");
+    }
+    for (NSToolbarItem *item in window.toolbar.visibleItems) {
+        if ([item.itemIdentifier isEqualToString:@"com.apple.finder.BACK"] && item.view.window == window) {
+            NSRect back = [item.view convertRect:item.view.bounds toView:nil];
+            Check(NSMinY(tabs) - NSMaxY(back) >= 7.5, @"Toolbar controls have no vertical gap below tabs");
+            if ([split isKindOfClass:NSSplitViewController.class] && !split.splitViewItems.firstObject.isCollapsed) {
+                NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
+                NSRect edge = [sidebar convertRect:sidebar.bounds toView:nil];
+                Check(NSMinX(back) >= NSMaxX(edge) - 1, [NSString stringWithFormat:@"Back still overlaps the sidebar: back=%@ sidebar=%@ items=%@", NSStringFromRect(back),NSStringFromRect(edge),window.toolbar.itemIdentifiers]);
+            }
         }
     }
     Check(NSMaxX(tabs) <= NSWidth(window.frame) + 0.5, @"Strip extends beyond window");
     NSButton *zoom = [window standardWindowButton:NSWindowZoomButton];
     NSRect traffic = [zoom convertRect:zoom.bounds toView:nil];
     Check(NSMinX(tabs) >= NSMaxX(traffic), @"Tabs overlap traffic lights");
+    Check(fabs(NSMidY(tabs) - NSMidY(traffic)) <= 1, @"Traffic lights moved down into the toolbar row");
     Check(NSHeight(tabs) >= 28, @"Title row is too short");
+    NSRect frameBounds = [window.contentView.superview convertRect:window.contentView.superview.bounds toView:nil];
+    Check(NSMaxY(tabs) <= NSMaxY(frameBounds) + 0.5, [NSString stringWithFormat:@"Tabs clipped above window: tabs=%@ frame=%@ outer=%@ accessory=%@",NSStringFromRect(tabs),NSStringFromRect(frameBounds),NSStringFromRect(window.frame),NSStringFromRect(strip.visibleRect)]);
     NSView *nativeTabs = Find(window.contentView.superview, @"NSTabBar");
     Check(!nativeTabs || NSIsEmptyRect(nativeTabs.visibleRect) || nativeTabs.isHiddenOrHasHiddenAncestor,
         @"Duplicate native tab row remains visible");
@@ -165,6 +233,7 @@ int main(int argc, const char *argv[]) {
         [app finishLaunching];
         NSString *output = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NSToolbar Configuration FinderiumRegression.SharedBrowser"];
         SetFlag(@"tabsEnabled", YES);
         SetFlag(@"hideNativeTabBar", YES);
         SetFlag(@"compactTabs", NO);
@@ -179,7 +248,8 @@ int main(int argc, const char *argv[]) {
                 window.releasedWhenClosed = NO;
                 window.title = title;
                 AddSidebar(window);
-                NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:[@"test." stringByAppendingString:title]];
+                NSToolbar *toolbar = [[FISharedToolbar alloc] initWithIdentifier:@"FinderiumRegression.SharedBrowser"];
+                toolbar.autosavesConfiguration = YES;
                 toolbar.delegate = delegate;
                 toolbar.displayMode = NSToolbarDisplayModeIconOnly;
                 window.toolbar = toolbar;
@@ -312,8 +382,14 @@ int main(int argc, const char *argv[]) {
             SetFlag(@"tabsEnabled", NO);
             for (NSWindow *window in windows) FIAttachTabStrip(window);
             Check(Strip(host) == nil, @"Strip was not removed");
+            Check(Find(host.contentView.superview, @"FinderiumToolbarBackdrop") == nil, @"Disabling tabs left the custom toolbar surface behind");
             Check(host.toolbarStyle == NSWindowToolbarStyleUnified, @"Original toolbar style was not restored");
             Check(host.titleVisibility == NSWindowTitleVisible, @"Original title visibility was not restored");
+            Check(host.toolbar.delegate == delegate, @"Original toolbar delegate was not restored");
+            Check(![host.toolbar.itemIdentifiers containsObject:@"com.finderium.sidebar-spacing"], @"Tracking separator survived disable");
+            for (NSToolbarItem *item in host.toolbar.items) {
+                if ([item.itemIdentifier isEqualToString:@"com.apple.finder.BACK"]) Check(item.isNavigational, @"Native navigation flag was not restored");
+            }
             Check(![host.toolbar.itemIdentifiers containsObject:NSToolbarFlexibleSpaceItemIdentifier],
                 @"Disabling chrome left its toolbar spacer behind");
             Check((host.styleMask & NSWindowStyleMaskFullSizeContentView) != 0,
@@ -321,9 +397,43 @@ int main(int argc, const char *argv[]) {
             Check([host.titlebarAccessoryViewControllers containsObject:other], @"Another accessory was removed");
             nativeTabs = Find(host.contentView.superview, @"NSTabBar");
             Check(nativeTabs && !NSIsEmptyRect(nativeTabs.visibleRect), @"Disabling tabs left the native bar collapsed");
+            // A user-provided native space is neither duplicated nor removed.
+            [host.toolbar insertItemWithItemIdentifier:NSToolbarFlexibleSpaceItemIdentifier atIndex:1];
+            [host.toolbar insertItemWithItemIdentifier:NSToolbarSidebarTrackingSeparatorItemIdentifier atIndex:0];
+            NSTrackingSeparatorToolbarItem *userTracking = (NSTrackingSeparatorToolbarItem *)host.toolbar.items[0];
+            userTracking.splitView = ((NSSplitViewController *)host.contentViewController).splitView;
+            userTracking.dividerIndex = 0;
+            SetFlag(@"tabsEnabled", YES);
+            VerifyGeometry(host);
+            SetFlag(@"tabsEnabled", NO);
+            for (NSWindow *window in windows) FIAttachTabStrip(window);
+            Check([host.toolbar.itemIdentifiers containsObject:NSToolbarFlexibleSpaceItemIdentifier], @"Disabling removed an existing user spacer");
+            Check([host.toolbar.itemIdentifiers containsObject:NSToolbarSidebarTrackingSeparatorItemIdentifier], @"Disabling removed an existing native tracking separator");
+            [host.toolbar removeItemAtIndex:[host.toolbar.itemIdentifiers indexOfObject:NSToolbarSidebarTrackingSeparatorItemIdentifier]];
+            NSUInteger userSpace = [host.toolbar.itemIdentifiers indexOfObject:NSToolbarFlexibleSpaceItemIdentifier];
+            [host.toolbar removeItemAtIndex:userSpace];
             SetFlag(@"tabsEnabled", YES);
             FIAttachTabStrip(host);
             Check(Strip(host) != nil, @"Re-enabling tabs failed");
+            // The private layout seam must leave unrelated preference windows
+            // centered, even after Finderium has installed its scoped hook.
+            NSWindow *unmanaged = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,400)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView
+                backing:NSBackingStoreBuffered defer:NO];
+            unmanaged.releasedWhenClosed = NO;
+            unmanaged.toolbarStyle = NSWindowToolbarStylePreference;
+            NSToolbar *unmanagedToolbar = [[NSToolbar alloc] initWithIdentifier:@"FinderiumRegression.Unmanaged"];
+            unmanagedToolbar.delegate = delegate;
+            unmanagedToolbar.displayMode = NSToolbarDisplayModeIconOnly;
+            unmanaged.toolbar = unmanagedToolbar;
+            [windows addObject:unmanaged];
+            [unmanaged makeKeyAndOrderFront:nil];
+            Settle();
+            NSView *unmanagedSearch = Find(unmanaged.contentView.superview, @"NSSearchField");
+            Check(unmanagedSearch != nil, @"Unmanaged toolbar search missing");
+            NSRect unmanagedRect = [unmanagedSearch convertRect:unmanagedSearch.bounds toView:nil];
+            Check(NSMaxX(unmanagedRect) < NSWidth(unmanaged.frame) - 25, @"Alignment hook changed an unrelated window");
+            [unmanaged orderOut:nil];
             NSLog(@"PASS: header/sidebar separation, native New Tab action, themes, tab selection, resize, overflow, disable and re-enable");
         } @catch (NSException *exception) {
             NSLog(@"FAIL: %@", exception.reason);

@@ -65,6 +65,14 @@ enum Installer {
         }
     }
 
+    static var pendingCutItemCount: Int {
+        guard injectionPid != nil,
+              let text = try? String(contentsOfFile: statusFile, encoding: .utf8),
+              let field = text.split(whereSeparator: { $0.isWhitespace }).first(where: { $0.hasPrefix("cut=") }),
+              let count = Int(field.dropFirst(4)), count >= 0 else { return 0 }
+        return count
+    }
+
     /// Sends the loading event off the UI thread; existing instances need only a preferences notification.
     static func activateInFinder(completion: @escaping (String?) -> Void = { _ in }) {
         DispatchQueue.global(qos: .userInitiated).async {

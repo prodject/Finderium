@@ -1,6 +1,9 @@
 # Local references and analysis cache
 /example/
 /.codebase-memory/
+/.vscode/
+/.freebuff/
+/.cloud-attachments/
 
 # macOS, Swift and Xcode
 .DS_Store

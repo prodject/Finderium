@@ -19,6 +19,13 @@ final class ServiceController {
             }
         }
     }
+    private(set) var pendingCutCount = 0 {
+        didSet {
+            if oldValue != pendingCutCount {
+                NotificationCenter.default.post(name: .finderiumServiceChanged, object: self)
+            }
+        }
+    }
     private var timer: Timer?
     private var finderObserver: NSObjectProtocol?
     private var deadline: Date?
@@ -31,7 +38,7 @@ final class ServiceController {
         switch state {
         case .stopped: return "Сервис остановлен"
         case .starting: return "Запуск сервиса…"
-        case .running: return "Сервис работает"
+        case .running: return pendingCutCount > 0 ? "Сервис работает · Вырезано: \(pendingCutCount)" : "Сервис работает"
         case .stopping: return "Остановка сервиса…"
         case .unavailable(let message): return message
         }
@@ -92,6 +99,7 @@ final class ServiceController {
     }
 
     private func refresh() {
+        pendingCutCount = requested ? Installer.pendingCutItemCount : 0
         if !requested {
             // No Finder process containing our extension also counts as stopped.
             if !activationPending && (Installer.injectionPid == nil || Installer.serviceAcknowledged == false) {

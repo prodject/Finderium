@@ -75,10 +75,18 @@
 @end
 @implementation FITestBrowserWindow
 @end
-@interface FITestBrowserWindowController : NSWindowController
+@interface FITestBrowserWindowController : NSWindowController <NSToolbarDelegate>
 @property (nonatomic, strong) FITestBrowserContainer *activeContainer;
 @end
 @implementation FITestBrowserWindowController
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar { return @[@"com.apple.finder.BACK",NSToolbarFlexibleSpaceItemIdentifier,@"views"]; }
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar { return [self toolbarAllowedItemIdentifiers:toolbar]; }
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)inserted {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.view = [NSButton buttonWithTitle:[identifier isEqualToString:@"com.apple.finder.BACK"] ? @"Back" : @"Views" target:nil action:nil];
+    item.navigational = [identifier isEqualToString:@"com.apple.finder.BACK"];
+    return item;
+}
 - (void)setActiveContainer:(FITestBrowserContainer *)container {
     _activeContainer = container;
     // Finder binds its active container into the content controller. While
@@ -133,6 +141,7 @@ static FITestBrowserWindowController *MakeWindow(NSString *title) {
     content.browserContainerController = [FITestBrowserContainer new];
     window.contentViewController = content;
     FITestBrowserWindowController *controller = [[FITestBrowserWindowController alloc] initWithWindow:window];
+    window.toolbar.delegate = controller;
     controller.activeContainer = content.browserContainerController;
     return controller;
 }

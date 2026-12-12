@@ -16,7 +16,7 @@ FLAGS=(-arch arm64e -isysroot "$SDK" -fobjc-arc -fmodules -O2 -Wall -Wextra
 echo "Building Finderium.bundle"
 "$CC" "${FLAGS[@]}" -bundle \
     "$ROOT/Tweak/FinderiumTweak.m" \
-    "$ROOT/Tweak/FinderiumTabStrip.m" \
+    "$ROOT/Tweak/FinderiumCutPaste.m" "$ROOT/Tweak/FinderiumTabStrip.m" \
     "$ROOT/Tweak/FinderiumChrome.m" \
     "$ROOT/Tweak/FinderiumDualMode.m" \
     -o "$BUILD/Finderium.bundle/Contents/MacOS/Finderium" \

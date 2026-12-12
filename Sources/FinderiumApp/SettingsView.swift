@@ -233,8 +233,10 @@ final class SettingsViewController: NSViewController {
     private func refresh() {
         serviceLabel.stringValue = service.statusText
         serviceLabel.textColor = service.state == .running ? .controlAccentColor : .labelColor
-        serviceDetail.stringValue = Installer.isInstalled
-            ? "Расширение установлено · Finder остаётся системным файловым менеджером"
+        serviceDetail.stringValue = service.pendingCutCount > 0
+            ? "Вырезано файлов: \(service.pendingCutCount). Откройте папку назначения и нажмите ⌘V."
+            : Installer.isInstalled
+            ? "Настройки применяются в открытых окнах Finder"
             : "Для первого запуска установите расширение Finder"
         serviceButton.title = service.requested && service.state != .stopped ? "Stop service" : "Start service"
         serviceButton.isEnabled = !service.isBusy && !installing

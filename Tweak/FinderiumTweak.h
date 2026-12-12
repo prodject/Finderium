@@ -43,5 +43,11 @@ NSString *FIWindowLayoutReport(NSWindow *window);
 BOOL FIPerformMenuItemKey(NSString *key);
 BOOL FIOpenNewTab(NSWindow *window);
 NSString *FIShortcutKeyForEvent(NSEvent *event);
+NSEvent *_Nullable FIHandleKeyEvent(NSEvent *event, NSWindow *window);
+void FIClearCutIntent(void);
+BOOL FICutSelection(NSWindow *window);
+BOOL FIPasteCutSelection(NSWindow *window);
+NSUInteger FICutItemCount(void);
+void FIRefreshCutAppearance(void);
 
 NS_ASSUME_NONNULL_END

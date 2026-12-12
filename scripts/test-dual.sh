@@ -7,7 +7,7 @@ trap 'rm -rf "$TEST_BUILD"' EXIT
 xcrun clang -fobjc-arc -fmodules -Wall -Wextra -Wno-unused-parameter \
     -DFINDERIUM_CHROME_TESTING -I"$ROOT/Tweak" \
     "$ROOT/Tests/FinderiumDualTests/DualModeTests.m" \
-    "$ROOT/Tweak/FinderiumTweak.m" "$ROOT/Tweak/FinderiumTabStrip.m" \
+    "$ROOT/Tweak/FinderiumTweak.m" "$ROOT/Tweak/FinderiumCutPaste.m" "$ROOT/Tweak/FinderiumTabStrip.m" \
     "$ROOT/Tweak/FinderiumDualMode.m" "$ROOT/Tweak/FinderiumChrome.m" \
     -framework Cocoa -framework ApplicationServices -framework UniformTypeIdentifiers \
     -o "$TEST_BUILD/dual-tests"

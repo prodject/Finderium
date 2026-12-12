@@ -66,6 +66,9 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func refreshStatus() {
         statusLine.title = service.statusText
+        let symbol = service.pendingCutCount > 0 ? "scissors" : "rectangle.split.2x1"
+        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Finderium")
+        statusItem.button?.image?.isTemplate = true
         statusItem.button?.toolTip = "Finderium · \(service.statusText)"
         startItem.isEnabled = !service.isBusy && service.state != .running && !exiting
         stopItem.isEnabled = service.state != .stopped && service.state != .stopping && !exiting
