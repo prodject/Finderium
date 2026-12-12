@@ -308,8 +308,8 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 - (void)writeStatus {
     NSWindow *host = self.hostWindow;
     [FinderiumDualMode refreshAll];
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.11 tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
-        getpid(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.12 service=%d tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+        getpid(), FIFlag(@"serviceEnabled", YES), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
         [FinderiumDualMode layoutReportForWindow:host]];
     [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }

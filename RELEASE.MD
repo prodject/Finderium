@@ -241,11 +241,31 @@ constraints/отступов/порядка вкладок, повторное �
 
 Read-only runtime inspection of Finder 1.9 found correctly sized outer panes (735/734 pt), but the native right TSplitView was positioned at x=-435 with width 1169 inside a 734 pt parent. Its sidebar overlay and safe-area layout remained window-relative (REA ev_756e48e9513549a55f6b6206a35eb90ecf8e667c9a1c72bcd89376b2bb6c1c3b; subsequent session observation).
 
-The embedded NSSplitViewController now disables full-height sidebar sections and automatic overlay safe-area adjustments while paired, forces inline sidebars, and limits sidebar width to 240 pt (respecting the native minimum). All modified split-item settings are saved and restored on exit. The integration model now includes a real NSSplitViewController with sidebar and content items and verifies geometry plus restoration. Chrome tests pass. Live Finder verification requires installing the rebuilt 1.10 bundle; the screenshot defect is not yet confirmed fixed.
+The embedded NSSplitViewController now disables full-height sidebar sections and automatic overlay safe-area adjustments while paired, forces inline sidebars, and limits sidebar width to 240 pt (respecting the native minimum). All modified split-item settings are saved and restored on exit. The integration model now includes a real NSSplitViewController with sidebar and content items and verifies geometry plus restoration. Chrome tests pass. После установки 1.10 пользователь подтвердил улучшение размещения обеих областей снимком работающего Finder. На снимке оставались два замечания: отсутствовало второе название в объединённой вкладке и боковая панель правой области располагалась слева; они обработаны в 1.11.
 
 
 ### Dual Mode 1.11 — joined tab and right sidebar
 
 The paired titlebar tab now displays two folder labels and icons inside one wider Chrome-shaped outline. Both folder names are exposed in its accessibility label; unrelated tabs retain their usual width. The right native sidebar split uses right-to-left geometry, placing its sidebar at the outer right edge without changing the order of its split items or the text direction of its content. Its original layout direction is restored when unpairing.
 
-AppKit integration tests verify both joined-tab labels and width, the actual right sidebar frame relative to the file list, and direction restoration. Dual Mode and Chrome integration tests pass. Live Finder appearance remains pending installation of 1.11.
+AppKit integration tests verify both joined-tab labels and width, the actual right sidebar frame relative to the file list, and direction restoration. Dual Mode and Chrome integration tests pass. После подготовки 1.11 пользователь подтвердил результат сообщением «Супер» и поручил сделать коммит. Это пользовательское подтверждение; отдельная автоматизированная проверка установленной 1.11 в Finder не выполнялась.
+
+
+### Текущее покрытие Dual Mode
+
+- Реализованы две области по ⌘U, объединённая вкладка с двумя названиями и боковая панель правой области у правого края.
+- AppKit-тесты покрывают геометрию областей, положение правой панели, названия и ширину объединённой вкладки, переключение активного контейнера и фокуса, изменение размеров, разделитель и восстановление исходного состояния при выходе.
+- Проверяются порядок вкладок, повторное включение режима, закрытие посторонней вкладки без разрушения пары и распознавание сочетаний при русской раскладке. Проверки обычных Chrome-подобных вкладок также проходят.
+- Пользователь подтвердил визуальный результат. Сквозная проверка независимой навигации, режимов просмотра, переноса файлов и отмены в обеих областях остаётся открытой; тесты с модельными Finder-контроллерами её не заменяют.
+
+
+### 1.12 — приложение строки меню и управление сервисом
+
+- Добавлены пункты `Start service`, `Stop service`, `Settings`, `Exit`. Состояние запрашивается у текущего процесса Finder по `service=0/1`, а не определяется только сохранённым переключателем. При отсутствии подтверждения приложение показывает ошибку вместо успешного статуса.
+- `Stop service` восстанавливает обычные вкладки из Dual Mode и штатный заголовок Finder, отключает пользовательские сочетания и сбрасывает намерение перемещения. Сохранённые настройки отдельных функций не теряются. Выход ожидает подтверждения остановки. Bundle остаётся в памяти Finder до его завершения; новый системный демон или LaunchAgent не создаётся.
+- Переработаны настройки: системные карточки NSGlassEffectView, NSSwitch для ⌘X/⌘V, ⌘U, выбора вкладок по номерам и оформления. Сохранение и применение выполняются сразу. Зависимые настройки недоступны при выключенной строке вкладок.
+- `scripts/build-app.sh` создаёт самостоятельный `build/Finderium.app` с LSUIElement, установщиком и готовыми arm64e bundle/osax. Для Apple Events задано entitlement и описание назначения. Подпись локальная adhoc; Developer ID и нотарификация не выполнены.
+- Исправлено определение загруженного расширения, когда NSRunningApplication.launchDate отсутствует: проверяется время запуска Finder через proc_pidinfo, сохраняя защиту от устаревшего status-файла и повторного использования PID.
+- Проверки: Swift-сборка и 9 сценариев ядра; AppKit Dual Mode с остановкой в активной паре, подтверждением service=0 и повторным запуском; прежние проверки Chrome-вкладок. Окно настроек и переключатель вырезания проверены через UI, исходное значение переключателя восстановлено.
+
+Для проверки Start/Stop в установленном Finder требуется обновить старое расширение до 1.12. Автоматические AppKit-тесты используют модельные Finder-контроллеры и не заменяют эту проверку.

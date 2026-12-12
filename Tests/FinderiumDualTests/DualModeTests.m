@@ -247,6 +247,19 @@ int main(void) {
             // A second round verifies that method hooks and state are reusable.
             Check([FinderiumDualMode toggleForWindow:host], @"Second pairing failed");
             Geometry(host, left.view, right.view);
+            CFPreferencesSetAppValue(CFSTR("serviceEnabled"), kCFBooleanFalse, (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences();
+            Check(!FIFlag(@"tabsEnabled", YES) && !FIFlag(@"cutPasteEnabled", YES), @"Stopped service still enables features");
+            Check(![FinderiumDualMode isDualForWindow:host], @"Stop service left a live pair");
+            Check(left.view.superview == hostRoot && right.view.superview == secondRoot, @"Stop service did not restore browser roots");
+            Check(FindJoinedTab(host.contentView.superview) == nil, @"Stop service left custom titlebar tabs");
+            NSString *stoppedStatus = [NSString stringWithContentsOfFile:FIStatusPath encoding:NSUTF8StringEncoding error:NULL];
+            Check([stoppedStatus containsString:@"service=0"], @"Stop service was not acknowledged");
+            CFPreferencesSetAppValue(CFSTR("serviceEnabled"), kCFBooleanTrue, (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences();
+            Check(FIFlag(@"tabsEnabled", YES), @"Start service did not restore feature settings");
+            Check([FinderiumDualMode toggleForWindow:host], @"Cannot enter Dual Mode after service restart");
+            Geometry(host,left.view,right.view);
             [FinderiumDualMode restoreAll];
             Check(![FinderiumDualMode isDualForWindow:host], @"restoreAll left a live pair");
             [host.tabGroup removeWindow:second];

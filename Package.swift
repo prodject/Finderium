@@ -7,7 +7,7 @@ let package = Package(
     products: [.executable(name: "Finderium", targets: ["FinderiumApp"])],
     targets: [
         .target(name: "FinderiumCore"),
-        .executableTarget(name: "FinderiumApp", dependencies: ["FinderiumCore"]),
+        .executableTarget(name: "FinderiumApp", dependencies: ["FinderiumCore"], exclude: ["FinderiumApp.entitlements"]),
         .executableTarget(name: "FinderiumCoreTests", dependencies: ["FinderiumCore"], path: "Tests/FinderiumCoreTests")
     ]
 )

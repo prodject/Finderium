@@ -7,6 +7,7 @@ extern NSString *const FIFinderiumPreferencesSuite;
 /// Set by the tweak on every window event. The app reads it as install proof.
 extern NSString *const FIStatusPath;
 
+void FIApplyPreferences(void);
 BOOL FIFlag(NSString *key, BOOL fallback);
 BOOL FIIsFolderWindow(NSWindow *window);
 NSWindow *_Nullable FIActiveFolderWindow(void);

@@ -1,194 +1,280 @@
 import AppKit
 import FinderiumCore
 
-/// Settings window. The background is Liquid Glass on macOS 26 and newer.
 final class SettingsWindowController: NSWindowController {
-    convenience init() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 540),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Finderium"
+    convenience init(service: ServiceController) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.title = "Finderium Settings"
         window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 580, height: 620)
+        window.contentViewController = SettingsViewController(service: service)
         window.center()
-        window.contentViewController = SettingsViewController()
         self.init(window: window)
     }
 }
 
+private final class FlippedSettingsView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 final class SettingsViewController: NSViewController {
-    private let stack = NSStackView()
-    private let statusLabel = NSTextField(labelWithString: "")
-    private let messageLabel = NSTextField(labelWithString: "")
-    private var uninstallButton: NSButton!
-    private var installButton: NSButton!
+    private let service: ServiceController
+    private let serviceLabel = NSTextField(labelWithString: "")
+    private let serviceDetail = NSTextField(wrappingLabelWithString: "")
+    private let serviceButton = NSButton()
+    private let messageLabel = NSTextField(wrappingLabelWithString: "")
+    private let installButton = NSButton()
+    private let uninstallButton = NSButton()
+    private var switches: [String: NSSwitch] = [:]
+    private var observers: [NSObjectProtocol] = []
+    private var installing = false
+
+    init(service: ServiceController) {
+        self.service = service
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     override func loadView() {
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 540))
+        let background = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 620, height: 760))
+        background.material = .underWindowBackground
+        background.blendingMode = .behindWindow
+        background.state = .active
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedSettingsView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        background.addSubview(scroll)
+        let stack = vertical(spacing: 18)
+        document.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: background.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24)
+        ])
+        let header = NSStackView()
+        header.orientation = .horizontal
+        header.spacing = 14
+        let icon = NSImageView(image: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)!)
+        icon.contentTintColor = .controlAccentColor
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 32, weight: .medium)
+        icon.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 46).isActive = true
+        let heading = vertical(spacing: 4)
+        heading.addArrangedSubview(label("Finderium", size: 28, weight: .bold))
+        heading.addArrangedSubview(label("Ваш Finder. Больше возможностей.", size: 13, secondary: true))
+        header.addArrangedSubview(icon)
+        header.addArrangedSubview(heading)
+        stack.addArrangedSubview(header)
 
-        let glass = makeGlassBackground()
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(glass)
+        let serviceRow = NSStackView()
+        serviceRow.orientation = .horizontal
+        serviceRow.spacing = 16
+        let serviceText = vertical(spacing: 4)
+        serviceLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        serviceDetail.font = .systemFont(ofSize: 11)
+        serviceDetail.textColor = .secondaryLabelColor
+        serviceText.addArrangedSubview(serviceLabel)
+        serviceText.addArrangedSubview(serviceDetail)
+        serviceRow.addArrangedSubview(serviceText)
+        serviceRow.addArrangedSubview(NSView())
+        serviceButton.target = self
+        serviceButton.action = #selector(toggleService)
+        serviceButton.bezelStyle = .rounded
+        serviceButton.setContentHuggingPriority(.required, for: .horizontal)
+        serviceRow.addArrangedSubview(serviceButton)
+        addCard(serviceRow, to: stack)
 
+        let shortcuts = vertical(spacing: 0)
+        addSectionTitle("Сочетания клавиш", to: shortcuts)
+        addToggle("Вырезать файлы", detail: "⌘X помечает выделенное, ⌘V перемещает в выбранную папку.",
+            key: FinderiumDefaults.cutPaste, shortcut: "⌘X", to: shortcuts)
+        addSeparator(to: shortcuts)
+        addToggle("Параллельные области Finder", detail: "⌘U объединяет две соседние вкладки. Повторное нажатие разделяет их.",
+            key: FinderiumDefaults.dualMode, shortcut: "⌘U", to: shortcuts)
+        addSeparator(to: shortcuts)
+        addToggle("Выбор вкладки по номеру", detail: "Заменяет штатные сочетания режимов просмотра Finder.",
+            key: FinderiumDefaults.chromeDigits, shortcut: "⌘1–9", to: shortcuts)
+        addCard(shortcuts, to: stack)
+
+        let tabs = vertical(spacing: 0)
+        addSectionTitle("Вкладки", to: tabs)
+        addToggle("Вкладки в стиле Chrome", key: FinderiumDefaults.tabs, to: tabs)
+        addSeparator(to: tabs)
+        addToggle("Компактные вкладки", key: FinderiumDefaults.compactTabs, to: tabs)
+        addSeparator(to: tabs)
+        addToggle("Скрывать штатную строку вкладок", key: FinderiumDefaults.hideNativeTabBar, to: tabs)
+        addCard(tabs, to: stack)
+
+        let footer = vertical(spacing: 10)
+        let note = NSTextField(wrappingLabelWithString:
+            "Настройки сохраняются автоматически и применяются в Finder. ⌥Tab переключает активную область. Закрытие этого окна оставляет сервис в строке меню.")
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        footer.addArrangedSubview(note)
+        messageLabel.font = .systemFont(ofSize: 11)
+        messageLabel.textColor = .systemOrange
+        footer.addArrangedSubview(messageLabel)
+        let installRow = NSStackView()
+        installRow.orientation = .horizontal
+        installRow.spacing = 10
+        installButton.target = self
+        installButton.action = #selector(install)
+        installButton.bezelStyle = .rounded
+        uninstallButton.title = "Удалить расширение"
+        uninstallButton.target = self
+        uninstallButton.action = #selector(uninstall)
+        uninstallButton.bezelStyle = .rounded
+        installRow.addArrangedSubview(installButton)
+        installRow.addArrangedSubview(uninstallButton)
+        footer.addArrangedSubview(installRow)
+        stack.addArrangedSubview(footer)
+        for child in stack.arrangedSubviews { child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        view = background
+        observers.append(NotificationCenter.default.addObserver(forName: .finderiumServiceChanged,
+            object: service, queue: .main) { [weak self] _ in self?.refresh() })
+        refresh()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        refresh()
+    }
+
+    private func vertical(spacing: CGFloat) -> NSStackView {
+        let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = spacing
         stack.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
-
+        return stack
+    }
+    private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, secondary: Bool = false) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: size, weight: weight)
+        if secondary { label.textColor = .secondaryLabelColor }
+        return label
+    }
+    private func addCard(_ content: NSView, to stack: NSStackView) {
+        let glass = NSGlassEffectView()
+        glass.style = .regular
+        glass.cornerRadius = 20
+        let inner = NSView()
+        glass.contentView = inner
+        content.translatesAutoresizingMaskIntoConstraints = false
+        inner.addSubview(content)
         NSLayoutConstraint.activate([
-            glass.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            glass.topAnchor.constraint(equalTo: container.topAnchor),
-            glass.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 18),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -18)
+            content.leadingAnchor.constraint(equalTo: inner.leadingAnchor, constant: 18),
+            content.trailingAnchor.constraint(equalTo: inner.trailingAnchor, constant: -18),
+            content.topAnchor.constraint(equalTo: inner.topAnchor, constant: 16),
+            content.bottomAnchor.constraint(equalTo: inner.bottomAnchor, constant: -16)
         ])
-
-        buildContent()
-        view = container
+        stack.addArrangedSubview(glass)
     }
-
-    private func makeGlassBackground() -> NSView {
-        if let glassClass = NSClassFromString("NSGlassEffectView") as? NSView.Type {
-            let glass = glassClass.init(frame: .zero)
-            glass.setValue(1, forKey: "style")
-            glass.setValue(18.0, forKey: "cornerRadius")
-            return glass
-        }
-        let visual = NSVisualEffectView()
-        visual.material = .underWindowBackground
-        visual.blendingMode = .behindWindow
-        visual.state = .active
-        return visual
-    }
-
-    private func buildContent() {
-        let title = NSTextField(labelWithString: "Finderium")
-        title.font = .systemFont(ofSize: 20, weight: .semibold)
-        let subtitle = NSTextField(labelWithString: "Вкладки, Dual Mode и рабочие сочетания внутри Finder")
-        subtitle.textColor = .secondaryLabelColor
+    private func addSectionTitle(_ text: String, to stack: NSStackView) {
+        let title = label(text, size: 12, weight: .semibold, secondary: true)
         stack.addArrangedSubview(title)
-        stack.addArrangedSubview(subtitle)
-
-        statusLabel.stringValue = Installer.statusText
-        statusLabel.textColor = .secondaryLabelColor
-        statusLabel.font = .systemFont(ofSize: 12)
-        stack.addArrangedSubview(statusLabel)
-        stack.addArrangedSubview(separator())
-
-        addToggle("Строка вкладок в окне Finder", key: FinderiumDefaults.tabs)
-        addToggle("Dual Mode: две области по ⌘U", key: FinderiumDefaults.dualMode)
-        addToggle("Перемещение файлов через ⌘X и ⌘V", key: FinderiumDefaults.cutPaste)
-        addToggle("Выбор вкладок ⌘1…⌘8 и ⌘9", key: FinderiumDefaults.chromeDigits)
-        addToggle("Компактные вкладки", key: FinderiumDefaults.compactTabs)
-        addToggle("Скрывать штатную строку вкладок Finder", key: FinderiumDefaults.hideNativeTabBar)
-
-        stack.addArrangedSubview(separator())
-
-        let keys = NSTextField(wrappingLabelWithString: """
-        ⌘T новая вкладка · ⌘W закрыть · ⌃Tab следующая · ⌃⇧Tab предыдущая
-        ⌘U Dual Mode · ⌥Tab сменить область · ⌘⇧T вернуть закрытую папку
-        ⌘X вырезать файлы · ⌘V переместить · ⌘C копировать
-        """)
-        keys.font = .systemFont(ofSize: 12)
-        keys.textColor = .secondaryLabelColor
-        stack.addArrangedSubview(keys)
-
-        messageLabel.textColor = .systemOrange
-        messageLabel.font = .systemFont(ofSize: 12)
-        stack.addArrangedSubview(messageLabel)
-
-        stack.addArrangedSubview(NSView())
-
-        let buttons = NSStackView()
-        buttons.orientation = .horizontal
-        buttons.spacing = 10
-
-        installButton = NSButton(title: "Установить", target: self, action: #selector(install))
-        uninstallButton = NSButton(title: "Удалить", target: self, action: #selector(uninstall))
-        buttons.addArrangedSubview(installButton)
-        buttons.addArrangedSubview(uninstallButton)
-
-        let activate = NSButton(title: "Активировать", target: self, action: #selector(activate))
-        let restart = NSButton(title: "Перезапустить Finder", target: self, action: #selector(restartFinder))
-        buttons.addArrangedSubview(NSView())
-        buttons.addArrangedSubview(activate)
-        buttons.addArrangedSubview(restart)
-        stack.addArrangedSubview(buttons)
-        buttons.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-
-        refreshInstallState()
+        stack.setCustomSpacing(12, after: title)
     }
-
-    private func separator() -> NSBox {
-        let box = NSBox()
-        box.boxType = .separator
-        box.widthAnchor.constraint(equalToConstant: 480).isActive = true
-        return box
+    private func addSeparator(to stack: NSStackView) {
+        let separator = NSBox()
+        separator.boxType = .separator
+        stack.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
-
-    private func addToggle(_ title: String, key: String) {
-        let button = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggleChanged(_:)))
-        button.identifier = NSUserInterfaceItemIdentifier(key)
-        button.state = FinderiumDefaults.flag(key) ? .on : .off
-        stack.addArrangedSubview(button)
-    }
-
-    private func refreshInstallState() {
-        let installed = Installer.isInstalled
-        installButton.title = installed ? "Переустановить" : "Установить"
-        uninstallButton.isEnabled = installed
-        statusLabel.stringValue = Installer.statusText
-        if !Installer.sipDisabled {
-            messageLabel.stringValue = "SIP включён. Finder не загрузит твик."
+    private func addToggle(_ title: String, detail: String? = nil, key: String, shortcut: String? = nil, to stack: NSStackView) {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 12
+        let text = vertical(spacing: 4)
+        text.addArrangedSubview(label(title, size: 13, weight: .medium))
+        if let detail {
+            let description = NSTextField(wrappingLabelWithString: detail)
+            description.font = .systemFont(ofSize: 11)
+            description.textColor = .secondaryLabelColor
+            text.addArrangedSubview(description)
+            description.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
         }
+        row.addArrangedSubview(text)
+        if let shortcut {
+            let badge = label(shortcut, size: 12, weight: .medium, secondary: true)
+            badge.setContentHuggingPriority(.required, for: .horizontal)
+            row.addArrangedSubview(badge)
+        }
+        let toggle = NSSwitch()
+        toggle.identifier = NSUserInterfaceItemIdentifier(key)
+        toggle.setAccessibilityLabel(title)
+        toggle.target = self
+        toggle.action = #selector(toggleChanged(_:))
+        row.addArrangedSubview(toggle)
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.trailingAnchor.constraint(equalTo: row.trailingAnchor).isActive = true
+        text.leadingAnchor.constraint(equalTo: row.leadingAnchor).isActive = true
+        switches[key] = toggle
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: detail == nil ? 40 : 64).isActive = true
     }
-
-    @objc private func toggleChanged(_ sender: NSButton) {
+    private func refresh() {
+        serviceLabel.stringValue = service.statusText
+        serviceLabel.textColor = service.state == .running ? .controlAccentColor : .labelColor
+        serviceDetail.stringValue = Installer.isInstalled
+            ? "Расширение установлено · Finder остаётся системным файловым менеджером"
+            : "Для первого запуска установите расширение Finder"
+        serviceButton.title = service.requested && service.state != .stopped ? "Stop service" : "Start service"
+        serviceButton.isEnabled = !service.isBusy && !installing
+        installButton.title = Installer.isInstalled ? "Обновить расширение" : "Установить расширение"
+        installButton.isEnabled = !installing
+        uninstallButton.isEnabled = Installer.isInstalled && !installing
+        for (key, toggle) in switches { toggle.state = FinderiumDefaults.flag(key) ? .on : .off }
+        switches[FinderiumDefaults.compactTabs]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
+        switches[FinderiumDefaults.hideNativeTabBar]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
+        switches[FinderiumDefaults.dualMode]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
+    }
+    @objc private func toggleChanged(_ sender: NSSwitch) {
         guard let key = sender.identifier?.rawValue else { return }
-        FinderiumDefaults.defaults().set(sender.state == .on, forKey: key)
-        DistributedNotificationCenter.default().postNotificationName(
-            NSNotification.Name("com.finderium.preferencesChanged"), object: nil,
-            userInfo: nil, deliverImmediately: true
-        )
+        FinderiumDefaults.set(sender.state == .on, for: key)
+        refresh()
     }
-
+    @objc private func toggleService() {
+        if service.requested && service.state != .stopped { service.stop() } else { service.start() }
+    }
     @objc private func install() {
-        messageLabel.stringValue = "Ожидание пароля администратора…"
+        installing = true
+        refresh()
+        messageLabel.stringValue = "Установка расширения…"
         Installer.install { [weak self] error in
-            self?.messageLabel.stringValue = error ?? "Готово. Нажмите «Активировать»."
-            self?.refreshInstallState()
+            guard let self else { return }
+            self.installing = false
+            self.messageLabel.stringValue = error ?? "Расширение установлено."
+            if error == nil { self.service.start() }
+            self.refresh()
         }
     }
-
     @objc private func uninstall() {
+        installing = true
+        refresh()
         Installer.uninstall { [weak self] error in
-            self?.messageLabel.stringValue = error ?? "Finderium удалён."
-            self?.refreshInstallState()
-        }
-    }
-
-    @objc private func activate() {
-        Installer.activateInFinder()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            self?.refreshInstallState()
-            self?.messageLabel.stringValue = Installer.injectionPid == nil
-                ? "Твик пока не ответил. Проверьте журнал Finder."
-                : "Твик активен."
-        }
-    }
-
-    @objc private func restartFinder() {
-        Installer.restartFinder()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            Installer.activateInFinder()
-            self?.refreshInstallState()
+            guard let self else { return }
+            self.installing = false
+            self.messageLabel.stringValue = error ?? "Расширение удалено."
+            if error == nil { self.service.stop() }
+            self.refresh()
         }
     }
 }

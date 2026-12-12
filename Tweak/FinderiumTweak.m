@@ -13,6 +13,7 @@ NSString *const FIStatusPath = @"/tmp/finderium.status";
 #pragma mark - Preferences
 
 BOOL FIFlag(NSString *key, BOOL fallback) {
+    if (![key isEqualToString:@"serviceEnabled"] && !FIFlag(@"serviceEnabled", YES)) return NO;
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)FIFinderiumPreferencesSuite);
     if (!value) return fallback;
@@ -578,6 +579,7 @@ NSString *FIShortcutKeyForEvent(NSEvent *event) {
 }
 
 static NSEvent *FIDispatchKey(NSEvent *event, NSWindow *window) {
+    if (!FIFlag(@"serviceEnabled", YES)) return event;
     NSString *key = FIShortcutKeyForEvent(event);
     if (key.length == 0) return event;
 
@@ -611,7 +613,7 @@ static NSEvent *FIDispatchKey(NSEvent *event, NSWindow *window) {
             FIClearIntent();
             return event;
         case FIActionPaste:
-            if (!FIIntentValid()) return event;
+            if (!FIFlag(@"cutPasteEnabled", YES) || !FIIntentValid()) return event;
             return FIPerformMoveHere() ? nil : event;
         case FIActionNone:
             break;
@@ -643,6 +645,25 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 
 @end
 
+static void FIWriteServiceStatus(void) {
+    NSWindow *window = FIActiveFolderWindow();
+    NSString *status = [NSString stringWithFormat:@"pid=%d version=1.12 service=%d tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
+        getpid(), FIFlag(@"serviceEnabled", YES),
+        (unsigned long)(window ? FITabWindows(window).count : 0),
+        window ? [FinderiumDualMode isDualForWindow:window] : NO,
+        window ? FIWindowLayoutReport(window) : @"no folder window",
+        window ? [FinderiumDualMode layoutReportForWindow:window] : @"single"];
+    [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
+void FIApplyPreferences(void) {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    if (!FIFlag(@"dualModeEnabled", YES) || !FIFlag(@"tabsEnabled", YES)) [FinderiumDualMode restoreAll];
+    if (!FIFlag(@"cutPasteEnabled", YES)) FIClearIntent();
+    for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
+    FIWriteServiceStatus();
+}
+
 #pragma mark - Install
 
 static void FIInstall(void) {
@@ -669,8 +690,7 @@ static void FIInstall(void) {
     }
     [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"com.finderium.preferencesChanged"
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
-            for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
+            FIApplyPreferences();
         }];
     [center addObserverForName:NSWindowWillCloseNotification
                         object:nil
@@ -694,7 +714,11 @@ static void FIInstall(void) {
         for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
     }];
 
-    for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
+    FIApplyPreferences();
+    NSTimer *heartbeat = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        FIWriteServiceStatus();
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:heartbeat forMode:NSRunLoopCommonModes];
 }
 
 __attribute__((constructor)) static void FIFinderiumEntry(void) {
