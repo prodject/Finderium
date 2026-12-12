@@ -129,6 +129,18 @@ static void AddSidebar(NSWindow *window) {
     sidebar.view = material;
     NSViewController *content = [NSViewController new];
     content.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,800,400)];
+    NSScrollView *files = [[NSScrollView alloc] initWithFrame:content.view.bounds];
+    files.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    files.drawsBackground = YES;
+    NSTableView *table = [[NSTableView alloc] initWithFrame:files.bounds];
+    table.backgroundColor = NSColor.controlBackgroundColor;
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"files"]];
+    table.headerView = nil;
+    files.documentView = table;
+    [content.view addSubview:files];
+    NSTextField *sidebarTitle = [NSTextField labelWithString:@"Favorites · Projects"];
+    sidebarTitle.frame = NSMakeRect(16, 230, 180, 22);
+    [material addSubview:sidebarTitle];
     NSSplitViewController *split = [NSSplitViewController new];
     NSSplitViewItem *item = [NSSplitViewItem sidebarWithViewController:sidebar];
     item.minimumThickness = 160;
@@ -217,9 +229,27 @@ static void VerifyGeometry(NSWindow *window) {
         @"Duplicate native tab row remains visible");
     NSLog(@"geometry OK: tabs=%@ nativeToolbar=%@", NSStringFromRect(tabs), NSStringFromRect(tools));
 }
-static void Snapshot(NSWindow *window, NSString *name, NSString *output) {
+static NSColor *SampleBackground(NSWindow *window, NSString *path, NSPoint point) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithData:[NSData dataWithContentsOfFile:path]];
     NSView *root = window.contentView.superview;
-    NSRect rect = NSMakeRect(0, NSHeight(root.bounds) - 112, NSWidth(root.bounds), 112);
+    NSInteger x = point.x / NSWidth(root.bounds) * rep.pixelsWide;
+    NSInteger y = (1 - point.y / NSHeight(root.bounds)) * rep.pixelsHigh;
+    return [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.genericRGBColorSpace];
+}
+static CGFloat ColorDifference(NSColor *a, NSColor *b) {
+    return fabs(a.redComponent-b.redComponent) + fabs(a.greenComponent-b.greenComponent) + fabs(a.blueComponent-b.blueComponent);
+}
+static void Snapshot(NSWindow *window, NSString *name, NSString *output) {
+    // WindowServer capture includes the live Liquid Glass compositor, unlike
+    // cacheDisplayInRect, which can return black regions for glass surfaces.
+    NSTask *capture = [NSTask new];
+    capture.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+    capture.arguments = @[@"-x", @"-o", @"-l", [NSString stringWithFormat:@"%ld",(long)window.windowNumber], [output stringByAppendingPathComponent:name]];
+    [capture launchAndReturnError:NULL];
+    [capture waitUntilExit];
+    if (capture.terminationStatus == 0) return;
+    NSView *root = window.contentView.superview;
+    NSRect rect = root.bounds;
     NSBitmapImageRep *rep = [root bitmapImageRepForCachingDisplayInRect:rect];
     [root cacheDisplayInRect:rect toBitmapImageRep:rep];
     NSString *path = [output stringByAppendingPathComponent:name];
@@ -279,6 +309,54 @@ int main(int argc, const char *argv[]) {
                 Settle();
                 Snapshot(host, [theme isEqual:NSAppearanceNameAqua] ? @"chrome-light.png" : @"chrome-dark.png", output);
             }
+            NSAppearance *originalAppearance = host.appearance;
+            NSTableView *fileTable = (NSTableView *)Find(host.contentView, @"NSTableView");
+            NSColor *originalFileBackground = fileTable.backgroundColor;
+            NSScrollView *fileScroll = fileTable.enclosingScrollView;
+            NSMutableDictionary<NSString *, NSColor *> *sidebarColors = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSString *, NSColor *> *headerColors = [NSMutableDictionary dictionary];
+            for (NSString *design in @[@"glacier", @"pearl", @"obsidian", @"candy", @"mist", @"aurora", @"twilight", @"spectrum"]) {
+                for (NSString *key in @[@"finderDesign", @"tabDesign"])
+                    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)design,
+                        (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+                FIApplyPreferences();
+                VerifyGeometry(host);
+                Check(host.tabGroup.windows.count == 4, @"Design changed native tab membership");
+                Check(fileTable.backgroundColor.alphaComponent == 0 && !fileScroll.drawsBackground,
+                    @"Opaque file-list background hides glass material");
+                Snapshot(host, [design stringByAppendingString:@".png"], output);
+                sidebarColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(40,160));
+                headerColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(120,380));
+                NSView *surface = Find(host.contentView.superview, @"FinderiumDesignSurface");
+                Check(surface != nil && [surface hitTest:NSMakePoint(2,2)] == nil, @"Glass background intercepts native input");
+            }
+            // Geometry-only checks missed the previous invisible tint bug.
+            for (NSString *design in @[@"aurora", @"twilight", @"spectrum"]) {
+                Check(ColorDifference(sidebarColors[@"obsidian"], sidebarColors[design]) > .06,
+                    [@"Sidebar palette did not change: " stringByAppendingString:design]);
+                Check(ColorDifference(headerColors[@"obsidian"], headerColors[design]) > .06,
+                    [@"Header palette did not change: " stringByAppendingString:design]);
+            }
+            Check(ColorDifference(sidebarColors[@"candy"], sidebarColors[@"mist"]) > .06, @"Candy and Mist sidebar backgrounds look identical");
+            // A tab override must leave the Finder design untouched.
+            CFPreferencesSetAppValue(CFSTR("tabDesign"), CFSTR("pearl"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences();
+            Check([FIDesign(@"finderDesign") isEqualToString:@"spectrum"], @"Tab override changed Finder design");
+            Check([host.appearance.name isEqualToString:NSAppearanceNameDarkAqua], @"Tab override changed window appearance");
+            SetFlag(@"serviceEnabled", NO);
+            FIApplyPreferences();
+            Check(host.appearance == originalAppearance, @"Stopping service did not restore original appearance");
+            Check([fileTable.backgroundColor isEqual:originalFileBackground] && fileScroll.drawsBackground,
+                @"Stop did not restore native file-list backgrounds");
+            Check(Find(host.contentView.superview, @"FinderiumDesignSurface") == nil, @"Stop left a glass panel behind");
+            Check(Find(host.contentView.superview, @"FinderiumDesignRim") == nil, @"Stop left a glow rim behind");
+            SetFlag(@"serviceEnabled", YES);
+            for (NSString *key in @[@"finderDesign", @"tabDesign"])
+                CFPreferencesSetAppValue((__bridge CFStringRef)key, CFSTR("chromium"), (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences();
             // Native group changes must be reflected by the strip.
             host.tabGroup.selectedWindow = windows[2];
             VerifyGeometry(windows[2]);

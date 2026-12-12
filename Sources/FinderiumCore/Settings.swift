@@ -3,7 +3,29 @@
 
 import Foundation
 
+public enum FinderiumDesign: String, CaseIterable {
+    case chromium, glacier, pearl, obsidian, candy, mist, aurora, twilight, spectrum
+    public var title: String { rawValue.capitalized }
+}
+
 public enum FinderiumDefaults {
+    public static let tabDesign = "tabDesign"
+    public static let finderDesign = "finderDesign"
+
+    public static func design(for key: String) -> FinderiumDesign {
+        FinderiumDesign(rawValue: defaults().string(forKey: key) ?? "") ?? .chromium
+    }
+
+    public static func setDesign(_ design: FinderiumDesign, for key: String) {
+        let store = defaults()
+        store.set(design.rawValue, forKey: key)
+        if key == finderDesign { store.set(design.rawValue, forKey: tabDesign) }
+        store.synchronize()
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.finderium.preferencesChanged"), object: nil,
+            userInfo: nil, deliverImmediately: true)
+    }
+
     public static let suite = "com.finderium.shared"
 
     public static let service = "serviceEnabled"

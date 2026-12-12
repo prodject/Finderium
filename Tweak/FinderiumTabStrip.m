@@ -89,7 +89,21 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 
 - (NSBezierPath *)tabOutline {
+    NSString *theme = FIDesign(@"tabDesign");
+    if ([theme isEqualToString:@"mist"]) {
+        return [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 7, 3) xRadius:15 yRadius:15];
+    }
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds) - 2.0;
+    if ([theme isEqualToString:@"spectrum"]) {
+        NSBezierPath *slanted = [NSBezierPath bezierPath];
+        [slanted moveToPoint:NSMakePoint(0, 0)];
+        [slanted lineToPoint:NSMakePoint(14, h - 8)];
+        [slanted curveToPoint:NSMakePoint(26, h) controlPoint1:NSMakePoint(17, h) controlPoint2:NSMakePoint(20, h)];
+        [slanted lineToPoint:NSMakePoint(w - 26, h)];
+        [slanted curveToPoint:NSMakePoint(w - 14, h - 8) controlPoint1:NSMakePoint(w - 20, h) controlPoint2:NSMakePoint(w - 17, h)];
+        [slanted lineToPoint:NSMakePoint(w, 0)];
+        return slanted;
+    }
     NSBezierPath *path = [NSBezierPath bezierPath];
     [path moveToPoint:NSMakePoint(0, 0)];
     [path curveToPoint:NSMakePoint(10, 10) controlPoint1:NSMakePoint(6, 0) controlPoint2:NSMakePoint(8, 3)];
@@ -108,11 +122,32 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
     NSColor *base = dark ? [NSColor colorWithWhite:self.selected ? 0.19 : 0.13 alpha:self.selected ? 0.92 : 0.65]
         : [NSColor colorWithWhite:1 alpha:self.selected ? 0.96 : 0.50];
+    NSString *theme = FIDesign(@"tabDesign");
+    BOOL custom = ![theme isEqualToString:@"chromium"];
+    NSColor *accent = FIDesignAccent(theme, (NSUInteger)MAX(0, self.closeButton.tag));
+    BOOL luminous = [@[@"aurora", @"glacier", @"spectrum"] containsObject:theme];
+    if (custom) {
+        dark = FIDesignDark(theme);
+        base = dark ? [NSColor colorWithWhite:0.08 alpha:self.selected ? 0.78 : 0.45]
+                    : [NSColor colorWithWhite:1 alpha:self.selected ? 0.92 : 0.40];
+        if (luminous || [theme isEqualToString:@"candy"])
+            base = [base blendedColorWithFraction:self.selected ? 0.40 : 0.17 ofColor:accent];
+        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency)
+            base = [base colorWithAlphaComponent:1];
+        NSColor *text = dark ? NSColor.whiteColor : NSColor.blackColor;
+        self.label.textColor = self.secondLabel.textColor = [text colorWithAlphaComponent:self.selected ? 1 : 0.78];
+        self.closeButton.contentTintColor = text;
+    }
     [NSGraphicsContext saveGraphicsState];
     NSShadow *shadow = [NSShadow new];
     shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:self.selected ? 0.23 : 0.10];
     shadow.shadowBlurRadius = self.selected ? 5 : 2;
     shadow.shadowOffset = NSMakeSize(0,-1);
+    if (custom && luminous && self.selected) {
+        shadow.shadowColor = [accent colorWithAlphaComponent:0.8];
+        shadow.shadowBlurRadius = 9;
+        shadow.shadowOffset = NSZeroSize;
+    }
     [shadow set];
     [base setFill];
     [outline fill];
@@ -125,6 +160,11 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
         : [NSColor.blackColor colorWithAlphaComponent:self.selected ? 0.19 : 0.10]) setStroke];
     outline.lineWidth = 0.5;
     [outline stroke]; // Open bottom joins the active tab to the control surface.
+    if (custom && (luminous || [theme isEqualToString:@"spectrum"])) {
+        [[accent colorWithAlphaComponent:self.selected ? 0.95 : 0.38] setStroke];
+        outline.lineWidth = self.selected ? 1.2 : 0.6;
+        [outline stroke];
+    }
     if (self.paired) {
         [NSColor.separatorColor setStroke];
         NSBezierPath *separator = [NSBezierPath bezierPath];
@@ -293,6 +333,7 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
             tab.iconURL = nil;
         }
         tab.selected = window == selected;
+        tab.needsDisplay = YES;
         tab.closeButton.target = self;
         tab.closeButton.action = @selector(closeTab:);
         tab.closeButton.tag = (NSInteger)i;

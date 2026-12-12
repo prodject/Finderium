@@ -1,6 +1,51 @@
 import AppKit
 import FinderiumCore
 
+/// A small template mark: a smiling Finder window with a second tab above it.
+/// AppKit supplies the menu bar foreground color, including selected-menu contrast.
+private enum FinderiumMenuIcon {
+    static let active = make(opacity: 1)
+    static let stopped = make(opacity: 0.55)
+
+    private static func make(opacity: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { _ in
+            NSColor.black.withAlphaComponent(opacity).setStroke()
+            let rearTab = NSBezierPath()
+            rearTab.move(to: NSPoint(x: 6, y: 15))
+            rearTab.line(to: NSPoint(x: 6, y: 15.5))
+            rearTab.curve(to: NSPoint(x: 8, y: 17), controlPoint1: NSPoint(x: 6, y: 16.5), controlPoint2: NSPoint(x: 7, y: 17))
+            rearTab.line(to: NSPoint(x: 15, y: 17))
+            rearTab.curve(to: NSPoint(x: 17, y: 15), controlPoint1: NSPoint(x: 16.3, y: 17), controlPoint2: NSPoint(x: 17, y: 16.3))
+            rearTab.lineWidth = 1.3
+            rearTab.stroke()
+            let window = NSBezierPath(roundedRect: NSRect(x: 2, y: 1.5, width: 16, height: 13), xRadius: 3, yRadius: 3)
+            window.lineWidth = 1.35
+            window.stroke()
+            let seam = NSBezierPath()
+            seam.move(to: NSPoint(x: 10.5, y: 14))
+            seam.line(to: NSPoint(x: 9.5, y: 8))
+            seam.line(to: NSPoint(x: 11, y: 8))
+            seam.line(to: NSPoint(x: 10.5, y: 2))
+            seam.lineWidth = 1
+            seam.stroke()
+            NSColor.black.withAlphaComponent(opacity).setFill()
+            for x: CGFloat in [6, 13.5] {
+                NSBezierPath(roundedRect: NSRect(x: x, y: 9, width: 1.4, height: 2.4), xRadius: 0.7, yRadius: 0.7).fill()
+            }
+            let smile = NSBezierPath()
+            smile.move(to: NSPoint(x: 6, y: 6))
+            smile.curve(to: NSPoint(x: 14, y: 6), controlPoint1: NSPoint(x: 8, y: 3.5), controlPoint2: NSPoint(x: 12, y: 3.5))
+            smile.lineWidth = 1.15
+            smile.lineCapStyle = .round
+            smile.stroke()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Finderium"
+        return image
+    }
+}
+
 final class MenuController: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
@@ -30,8 +75,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
             return
         }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Finderium")
-        statusItem.button?.image?.isTemplate = true
+        statusItem.button?.image = FinderiumMenuIcon.active
         statusItem.button?.setAccessibilityLabel("Finderium")
         menu.autoenablesItems = false
         statusLine.isEnabled = false
@@ -66,9 +110,13 @@ final class MenuController: NSObject, NSApplicationDelegate {
 
     private func refreshStatus() {
         statusLine.title = service.statusText
-        let symbol = service.pendingCutCount > 0 ? "scissors" : "rectangle.split.2x1"
-        statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Finderium")
-        statusItem.button?.image?.isTemplate = true
+        if service.pendingCutCount > 0 {
+            let cutIcon = NSImage(systemSymbolName: "scissors", accessibilityDescription: "Finderium: вырезанные файлы")
+            cutIcon?.isTemplate = true
+            statusItem.button?.image = cutIcon
+        } else {
+            statusItem.button?.image = service.state == .stopped ? FinderiumMenuIcon.stopped : FinderiumMenuIcon.active
+        }
         statusItem.button?.toolTip = "Finderium · \(service.statusText)"
         startItem.isEnabled = !service.isBusy && service.state != .running && !exiting
         stopItem.isEnabled = service.state != .stopped && service.state != .stopping && !exiting

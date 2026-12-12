@@ -29,6 +29,7 @@ final class SettingsViewController: NSViewController {
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let installButton = NSButton()
     private let uninstallButton = NSButton()
+    private var designs: [String: NSPopUpButton] = [:]
     private var switches: [String: NSSwitch] = [:]
     private var observers: [NSObjectProtocol] = []
     private var installing = false
@@ -114,7 +115,12 @@ final class SettingsViewController: NSViewController {
 
         let tabs = vertical(spacing: 0)
         addSectionTitle("Вкладки", to: tabs)
-        addToggle("Вкладки в стиле Chrome", key: FinderiumDefaults.tabs, to: tabs)
+        addDesign("Дизайн Finder", key: FinderiumDefaults.finderDesign, to: tabs)
+        addSeparator(to: tabs)
+        addDesign("Дизайн вкладок", key: FinderiumDefaults.tabDesign, to: tabs)
+        tabs.addArrangedSubview(label("Дизайн Finder задаёт обе темы. Затем можно отдельно изменить вкладки.", size: 11, secondary: true))
+        addSeparator(to: tabs)
+        addToggle("Включить вкладки Finderium", key: FinderiumDefaults.tabs, to: tabs)
         addSeparator(to: tabs)
         addToggle("Компактные вкладки", key: FinderiumDefaults.compactTabs, to: tabs)
         addSeparator(to: tabs)
@@ -230,7 +236,29 @@ final class SettingsViewController: NSViewController {
         row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: detail == nil ? 40 : 64).isActive = true
     }
+    private func addDesign(_ title: String, key: String, to stack: NSStackView) {
+        let popup = NSPopUpButton()
+        popup.addItems(withTitles: FinderiumDesign.allCases.map(\.title))
+        popup.identifier = NSUserInterfaceItemIdentifier(key)
+        popup.setAccessibilityLabel(title)
+        popup.target = self
+        popup.action = #selector(designChanged(_:))
+        let row = NSStackView(views: [label(title, size: 13, weight: .medium), NSView(), popup])
+        row.spacing = 12
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        designs[key] = popup
+    }
+    @objc private func designChanged(_ sender: NSPopUpButton) {
+        guard let key = sender.identifier?.rawValue, sender.indexOfSelectedItem >= 0 else { return }
+        FinderiumDefaults.setDesign(FinderiumDesign.allCases[sender.indexOfSelectedItem], for: key)
+        refresh()
+    }
     private func refresh() {
+        for (key, popup) in designs {
+            popup.selectItem(at: FinderiumDesign.allCases.firstIndex(of: FinderiumDefaults.design(for: key)) ?? 0)
+        }
         serviceLabel.stringValue = service.statusText
         serviceLabel.textColor = service.state == .running ? .controlAccentColor : .labelColor
         serviceDetail.stringValue = service.pendingCutCount > 0
