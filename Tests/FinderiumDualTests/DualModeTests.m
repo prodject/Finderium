@@ -226,6 +226,9 @@ int main(void) {
             Check(host.contentView == hostRoot && second.contentView == secondRoot, @"Dual mode replaced a window contentView");
             Check(host.tabGroup.windows.count == 2, @"Pairing changed unrelated tabs");
             Check([FinderiumDualMode isBorrowedWindow:second], @"Guest window not marked as borrowed");
+            Settle(); FIAttachTabStrip(host); Settle();
+            for (FITestBrowserContainer *pane in @[left,right])
+                Check(fabs(pane.sidebarSplitViewController.splitViewItems.firstObject.viewController.view.additionalSafeAreaInsets.top-FIGeometry().sidebarTopSpacing)<.01,@"Dual Mode accumulated sidebar top spacing");
             if (alternative) {
                 Settle();
                 CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("candy"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);

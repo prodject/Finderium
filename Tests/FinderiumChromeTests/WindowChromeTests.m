@@ -267,7 +267,7 @@ static void VerifyAlternativeSidebarPainting(NSWindow *window) {
     NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
     NSView *sidebar=split.splitViewItems.firstObject.viewController.view;
     NSRect sidebarRect=[sidebar convertRect:sidebar.bounds toView:nil];
-    Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative mode changed native sidebar insets");
+    Check(sidebar.additionalSafeAreaInsets.top==FIGeometry().sidebarTopSpacing,@"Alternative mode changed native sidebar insets");
     Check(Find(sidebar,@"FinderiumAlternativeDesignSurface")==nil,@"Alternative mode added a paint surface inside the native sidebar");
     NSView *tint=Find(sidebar,@"FinderiumSidebarTint");
     Check(tint!=nil && [tint hitTest:NSMakePoint(2,2)]==nil,@"Sidebar tint is missing or intercepts native input");
@@ -299,7 +299,7 @@ static void VerifyGeometry(NSWindow *window) {
     NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
     NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
     CGFloat leading=NSMaxX(traffic)+FIGeometry().trafficTabGap;
-    if ([window.contentViewController isKindOfClass:NSSplitViewController.class]) {
+    if (FIAlternativeAppearance() && [window.contentViewController isKindOfClass:NSSplitViewController.class]) {
         NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
         for (NSSplitViewItem *item in split.splitViewItems) {
             if (item.behavior!=NSSplitViewItemBehaviorSidebar || item.isCollapsed || item.viewController.view.isHiddenOrHasHiddenAncestor) continue;
@@ -349,7 +349,7 @@ static void VerifyGeometry(NSWindow *window) {
     NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
     if ([split isKindOfClass:NSSplitViewController.class]) {
         NSSplitViewItem *item=split.splitViewItems.firstObject;
-        Check(item.allowsFullHeightLayout && item.viewController.view.additionalSafeAreaInsets.top==0,@"Native sidebar layout was modified");
+        Check(item.allowsFullHeightLayout && item.viewController.view.additionalSafeAreaInsets.top==FIGeometry().sidebarTopSpacing,@"Native sidebar layout was modified");
     }
     for (NSView *tab in [strip valueForKey:@"tabs"]) {
         NSBezierPath *path=[tab valueForKey:@"tabOutline"];
@@ -419,7 +419,7 @@ static void TestSidebarHeaderRegression(NSString *output) {
         if ([theme isEqual:@"chromium"])
             Check([[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"Chromium alternative lost its dark palette");
         Check(NSEqualRects(nativeRow.frame,originalRow),@"Header moved the native sidebar row");
-        Check(sidebar.additionalSafeAreaInsets.top==0 && split.splitViewItems.firstObject.allowsFullHeightLayout,@"Header changed native sidebar layout");
+        Check(sidebar.additionalSafeAreaInsets.top==FIGeometry().sidebarTopSpacing && split.splitViewItems.firstObject.allowsFullHeightLayout,@"Header changed native sidebar layout");
         NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
         NSView *header=FINativeToolbarView(window).superview;
         Check(Find(header,@"FinderiumSidebarHeaderCorner")==nil,@"Decorative sidebar patch returned");
@@ -461,6 +461,7 @@ static void TestSidebarHeaderRegression(NSString *output) {
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
     Check(Find(window.contentView.superview,@"FinderiumSidebarHeaderCorner")==nil,@"Stopping left the sidebar corner behind");
     Check(Find(window.contentView.superview,@"FinderiumSidebarInputBridge")==nil,@"Stopping left sidebar input routing behind");
+    Check(sidebar.additionalSafeAreaInsets.top==0,@"Stopping did not restore original sidebar spacing");
     [window close];
     NSLog(@"PASS: sidebar rows unobscured, unchanged native layout, alternative switching");
 }
@@ -1036,7 +1037,7 @@ int main(int argc, const char *argv[]) {
                 Check(nativeSidebar.material == NSVisualEffectMaterialSidebar && nativeSidebar.maskImage == nil,
                     @"Theme modified native sidebar material or mask");
                 NSEdgeInsets nativeInsets = nativeSidebar.additionalSafeAreaInsets;
-                Check(nativeInsets.top == 0 && nativeInsets.bottom == 0 && nativeInsets.left == 0 && nativeInsets.right == 0,
+                Check(nativeInsets.top == FIGeometry().sidebarTopSpacing && nativeInsets.bottom == 0 && nativeInsets.left == 0 && nativeInsets.right == 0,
                     @"Theme changed native sidebar insets");
                 NSTableRowView *nativeRow = (NSTableRowView *)Find(nativeSidebar, @"NSTableRowView");
                 Check(nativeRow.selected && [nativeRow.backgroundColor isEqual:NSColor.controlBackgroundColor] &&
@@ -1221,7 +1222,7 @@ int main(int argc, const char *argv[]) {
                 Check(((CALayer *)[tab valueForKey:@"fillLayer"]).hidden,@"Modern tab fill hides the alternative paint");
                 Check([fileTable.selectedRowIndexes isEqual:originalSelection] && host.tabGroup.windows.count==4,[NSString stringWithFormat:@"Appearance %@ changed selection %@ -> %@ or tab count %lu",design,originalSelection,fileTable.selectedRowIndexes,(unsigned long)host.tabGroup.windows.count]);
                 Check(NSEqualRects(host.frame,alternativeFrame) && host.contentView==alternativeContentRoot,@"Appearance switch rebuilt/resized the native window");
-                Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative appearance changed native sidebar spacing");
+                Check(sidebar.additionalSafeAreaInsets.top==FIGeometry().sidebarTopSpacing,@"Alternative appearance changed native sidebar spacing");
                 if (custom) VerifyAlternativeSidebarPainting(host);
                 NSView *firstItem=nil;
                 for (NSView *child in sidebar.subviews) if ([child.identifier isEqualToString:@"sidebarFirstItem"]) firstItem=child;
@@ -1237,7 +1238,7 @@ int main(int argc, const char *argv[]) {
                 Check(Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")==nil &&
                     Find(host.contentView.superview,@"FinderiumAlternativeWindowGlass")==nil &&
                     Find(host.contentView.superview,@"FinderiumAlternativeDesignRim")==nil && Find(host.contentView.superview,@"FinderiumSidebarTint")==nil,@"Alternative renderer was not removed");
-                Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative sidebar inset leaked into modern mode");
+                Check(sidebar.additionalSafeAreaInsets.top==FIGeometry().sidebarTopSpacing,@"Alternative sidebar inset leaked into modern mode");
                 Check(((CALayer *)[tab valueForKey:@"fillLayer"]).hidden==[[tab valueForKey:@"selected"] boolValue],@"Modern tab surface mode was not restored");
                 Check([FITabShape() isEqual:alternativeShape],@"Alternative appearance overwrote the chosen tab shape");
             }

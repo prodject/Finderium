@@ -850,6 +850,7 @@ void FIDrawToolbarSurface(NSView *view) {
 @property (nonatomic) BOOL savedToolbarClipping;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
 @property (nonatomic, strong) NSMapTable<NSView *, FinderiumSidebarInputBridge *> *sidebarInputBridges;
+@property (nonatomic, strong) NSMapTable<NSView *, NSNumber *> *sidebarTopInsets;
 @property (nonatomic, weak) NSView *trafficContainer;
 @property (nonatomic) BOOL trafficContainerClipping;
 @property (nonatomic, strong) FinderiumFolderTitle *folderTitle;
@@ -896,6 +897,12 @@ static void FIRestoreToolbarTopInset(FinderiumWindowChrome *chrome) {
     chrome.insetToolbar=nil;
 }
 static void FIRestoreHeaderGeometry(FinderiumWindowChrome *chrome) {
+    for (NSView *sidebar in chrome.sidebarTopInsets.keyEnumerator.allObjects) {
+        NSEdgeInsets insets=sidebar.additionalSafeAreaInsets;
+        insets.top=[[chrome.sidebarTopInsets objectForKey:sidebar] doubleValue];
+        sidebar.additionalSafeAreaInsets=insets;
+    }
+    [chrome.sidebarTopInsets removeAllObjects];
     for (NSView *bridge in chrome.sidebarInputBridges.objectEnumerator.allObjects) [bridge removeFromSuperview];
     [chrome.sidebarInputBridges removeAllObjects];
     NSUInteger index=[chrome.window.titlebarAccessoryViewControllers indexOfObjectIdenticalTo:chrome.toolbarSpace];
@@ -1021,6 +1028,37 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     FICenterTrafficLights(window,chrome,tabFrame);
     if (!chrome.sidebarInputBridges) chrome.sidebarInputBridges=[NSMapTable weakToStrongObjectsMapTable];
     NSSet<NSView *> *sidebars=FISidebarRoots(window);
+    if (!chrome.sidebarTopInsets) chrome.sidebarTopInsets=[NSMapTable weakToStrongObjectsMapTable];
+    for (NSView *sidebar in chrome.sidebarTopInsets.keyEnumerator.allObjects) {
+        if ([sidebars containsObject:sidebar]) continue;
+        NSEdgeInsets insets=sidebar.additionalSafeAreaInsets;
+        insets.top=[[chrome.sidebarTopInsets objectForKey:sidebar] doubleValue];
+        sidebar.additionalSafeAreaInsets=insets;
+        [chrome.sidebarTopInsets removeObjectForKey:sidebar];
+    }
+    for (NSView *sidebar in sidebars) {
+        if (!sidebar.window || sidebar.isHiddenOrHasHiddenAncestor) continue;
+        NSNumber *original=[chrome.sidebarTopInsets objectForKey:sidebar];
+        if (!original) {
+            // Dual Mode reparents sidebars between windows. Transfer ownership
+            // so the same six-point inset is never added twice.
+            for (FinderiumWindowChrome *other in FIWindowChromes().objectEnumerator) {
+                if (other==chrome) continue;
+                original=[other.sidebarTopInsets objectForKey:sidebar];
+                if (original) { [other.sidebarTopInsets removeObjectForKey:sidebar]; break; }
+            }
+            if (!original) original=@(sidebar.additionalSafeAreaInsets.top);
+            [chrome.sidebarTopInsets setObject:original forKey:sidebar];
+        }
+        NSEdgeInsets insets=sidebar.additionalSafeAreaInsets;
+        CGFloat top=original.doubleValue+geometry.sidebarTopSpacing;
+        if (fabs(insets.top-top)>.01) {
+            insets.top=top;
+            sidebar.additionalSafeAreaInsets=insets;
+            [sidebar layoutSubtreeIfNeeded];
+            metricsChanged=YES;
+        }
+    }
     for (NSView *sidebar in chrome.sidebarInputBridges.keyEnumerator.allObjects) {
         if (![sidebars containsObject:sidebar] || sidebar.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(sidebar.visibleRect)) {
             [[chrome.sidebarInputBridges objectForKey:sidebar] removeFromSuperview];
@@ -1500,7 +1538,7 @@ void FIAttachTabStrip(NSWindow *window) {
         NSRect rect = [button convertRect:button.bounds toView:nil];
         leading = MAX(leading, NSMaxX(rect) + trafficShift + FIGeometry().trafficTabGap);
     }
-    // Align the tab rail and toolbar navigation with the native sidebar edge.
+    // Normal tabs follow the traffic lights; alternative tabs follow the sidebar.
     for (NSSplitViewItem *item in chrome.sidebarLayouts) {
         NSView *sidebar = item.viewController.view;
         if (item.isCollapsed || sidebar.window != window || sidebar.isHiddenOrHasHiddenAncestor) continue;
@@ -1508,7 +1546,7 @@ void FIAttachTabStrip(NSWindow *window) {
         if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0) continue;
         // A sidebar in the right half of Dual Mode must not shift the whole row.
         if (NSMinX(rect) > NSMinX(window.contentLayoutRect) + 1.0) continue;
-        leading=MAX(leading,NSMaxX(rect));
+        if (FIAlternativeAppearance()) leading=MAX(leading,NSMaxX(rect));
         for (NSView *ancestor = sidebar.superview; ancestor; ancestor = ancestor.superview) {
             if ([ancestor isKindOfClass:NSSplitView.class]) { sidebarSplit = (NSSplitView *)ancestor; break; }
         }

@@ -6,7 +6,7 @@ FOUNDATION_EXPORT NSString *const FIFinderiumPreferencesSuite;
 typedef struct {
     CGFloat tabBarHeight, toolbarHeight, tabHeight, tabTopInset;
     CGFloat upperRadius, shoulderRadius, tabPadding, iconTitleGap;
-    CGFloat trafficLeadingInset, trafficTabGap, trafficBlendWidth, trafficCornerRadius;
+    CGFloat trafficLeadingInset, trafficTabGap, trafficBlendWidth, trafficCornerRadius, sidebarTopSpacing;
     CGFloat folderIconSize, tabFontSize, closeSymbolSize, closeHitSize;
     CGFloat addButtonSize, addSymbolSize, controlHeight, controlRadius;
     CGFloat toolbarPadding, groupSpacing, toolbarIconSize, titleFontSize, searchFontSize;
@@ -20,7 +20,7 @@ static inline FIInterfaceGeometry FIGeometry(void) {
     return (FIInterfaceGeometry){
         .tabBarHeight=tabs, .toolbarHeight=toolbar, .tabHeight=tabs-6, .tabTopInset=6,
         .upperRadius=13, .shoulderRadius=9, .tabPadding=14, .iconTitleGap=8,
-        .trafficLeadingInset=20, .trafficTabGap=26, .trafficBlendWidth=56, .trafficCornerRadius=16,
+        .trafficLeadingInset=20, .trafficTabGap=26, .trafficBlendWidth=56, .trafficCornerRadius=16, .sidebarTopSpacing=6,
         .folderIconSize=16, .tabFontSize=13, .closeSymbolSize=11, .closeHitSize=24,
         .addButtonSize=28, .addSymbolSize=14, .controlHeight=32, .controlRadius=16,
         .toolbarPadding=12, .groupSpacing=9, .toolbarIconSize=18, .titleFontSize=14, .searchFontSize=13
