@@ -298,7 +298,7 @@ static void VerifyGeometry(NSWindow *window) {
     NSRect tabs=[strip convertRect:strip.bounds toView:nil];
     NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
     NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
-    CGFloat leading=NSMaxX(traffic)+14;
+    CGFloat leading=NSMaxX(traffic)+FIGeometry().trafficTabGap;
     if (FIAlternativeAppearance() && [window.contentViewController isKindOfClass:NSSplitViewController.class]) {
         NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
         for (NSSplitViewItem *item in split.splitViewItems) {
@@ -306,6 +306,11 @@ static void VerifyGeometry(NSWindow *window) {
             NSRect column=[item.viewController.view convertRect:item.viewController.view.bounds toView:nil];
             if (NSMinX(column)<=NSMinX(window.contentLayoutRect)+1) leading=MAX(leading,NSMaxX(column));
         }
+    }
+    if (!zoom.isHiddenOrHasHiddenAncestor) {
+        NSButton *close=[window standardWindowButton:NSWindowCloseButton];
+        NSRect closeRect=[close convertRect:close.bounds toView:nil];
+        Check(fabs(NSMinX(closeRect)-FIGeometry().trafficLeadingInset)<.5,@"Traffic lights have insufficient leading inset");
     }
     if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMinX(tabs)-leading)<=.5,[NSString stringWithFormat:@"Tabs do not start after traffic lights: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
     if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,[NSString stringWithFormat:@"Traffic lights are not in the tab row: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
@@ -920,7 +925,7 @@ int main(int argc, const char *argv[]) {
                 NSString *shot=[theme isEqual:NSAppearanceNameAqua] ? @"chrome-light.png" : @"chrome-dark.png";
                 Snapshot(host,shot,output);
                 NSRect rail=[Strip(host) convertRect:Strip(host).bounds toView:nil];
-                NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)-4,NSMaxY(rail)-3));
+                NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)-.25,NSMaxY(rail)-3));
                 NSColor *right=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(NSMinX(rail)+2,NSMaxY(rail)-3));
                 Check(ColorDifference(left,right)<.03,@"Traffic lights have a different rail background");
                 SetFlag(@"toolbarTintEnabled",YES);
@@ -1195,7 +1200,7 @@ int main(int argc, const char *argv[]) {
                 NSButton *zoom=[host standardWindowButton:NSWindowZoomButton];
                 NSRect lights=[zoom convertRect:zoom.bounds toView:nil];
                 NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
-                Check(fabs(NSMinX(rail)-MAX(NSMaxX(lights)+14,NSMaxX(column)))<1,@"Alternative rail does not retain its native sidebar boundary");
+                Check(fabs(NSMinX(rail)-MAX(NSMaxX(lights)+FIGeometry().trafficTabGap,NSMaxX(column)))<1,@"Alternative rail does not retain its native sidebar boundary");
                 Check(Find(host.contentView.superview,@"FinderiumDesignSurface")==nil,@"Modern and alternative surfaces are active together");
                 BOOL custom=![design isEqual:@"chromium"];
                 Check((Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")!=nil)==custom,@"Historical tint was not installed");

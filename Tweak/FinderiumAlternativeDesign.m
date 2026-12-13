@@ -442,6 +442,7 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
             }
         }
         NSString *name = NSStringFromClass(view.class);
+        if ([name isEqual:@"FinderiumTrafficBackdrop"]) continue;
         BOOL header = [name containsString:@"NSTitlebarView"] || [name containsString:@"NSToolbarView"];
         BOOL sidebar = NO;
         if ([view isKindOfClass:NSVisualEffectView.class]) {

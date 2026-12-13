@@ -511,6 +511,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
         [views removeLastObject];
         if ([view isKindOfClass:FinderiumDesignSurface.class] || [view isKindOfClass:FinderiumFileSeparator.class]) continue;
         NSString *name = NSStringFromClass(view.class);
+        if ([name isEqual:@"FinderiumTrafficBackdrop"]) continue;
         if ([name containsString:@"QuickLook"] || [name hasPrefix:@"QL"] || [name containsString:@"WebView"] || [view isKindOfClass:NSTextView.class]) continue;
         if ([sidebarRoots containsObject:view] || ([view isKindOfClass:NSVisualEffectView.class] && ((NSVisualEffectView *)view).material == NSVisualEffectMaterialSidebar)) {
             [targets setObject:@"Sidebar" forKey:view];
@@ -768,14 +769,22 @@ void FIDrawToolbarSurface(NSView *view) {
 }
 @end
 
-@interface FinderiumTrafficBackdrop : NSView
+@interface FinderiumTrafficTint : NSView
 @end
-@implementation FinderiumTrafficBackdrop
+@implementation FinderiumTrafficTint
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
-    [FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip") setFill];
-    NSRectFill(self.bounds);
+    [super drawRect:dirtyRect];
+    NSString *theme=FIDesign(@"finderDesign");
+    NSColor *sidebar=FIWindowPalette(self.window,theme,@"Sidebar");
+    if (!FIPaletteIsFlat(theme)) sidebar=[sidebar colorWithAlphaComponent:.16];
+    [sidebar setFill]; NSRectFill(self.bounds);
+    NSColor *rail=FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip");
+    CGFloat width=MIN(NSWidth(self.bounds),FIGeometry().trafficBlendWidth);
+    NSRect transition=NSMakeRect(NSMaxX(self.bounds)-width,NSMinY(self.bounds),width,NSHeight(self.bounds));
+    NSGradient *blend=[[NSGradient alloc] initWithStartingColor:[rail colorWithAlphaComponent:0] endingColor:rail];
+    [blend drawInRect:transition angle:0];
 }
 @end
 
@@ -785,7 +794,35 @@ void FIDrawToolbarSurface(NSView *view) {
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 @end
 
-/// Keep the original window configuration so disabling tabs restores Finder.
+@interface FinderiumTrafficBackdrop : NSView
+@end
+@implementation FinderiumTrafficBackdrop
+- (instancetype)initWithFrame:(NSRect)frame {
+    if ((self=[super initWithFrame:frame])) {
+        self.wantsLayer=YES;
+        self.layer.masksToBounds=YES;
+        self.layer.cornerRadius=FIGeometry().trafficCornerRadius;
+        self.layer.maskedCorners=kCALayerMinXMaxYCorner;
+        NSVisualEffectView *material=[[NSVisualEffectView alloc] initWithFrame:self.bounds];
+        material.material=NSVisualEffectMaterialSidebar;
+        material.blendingMode=NSVisualEffectBlendingModeBehindWindow;
+        material.state=NSVisualEffectStateFollowsWindowActiveState;
+        material.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [self addSubview:material];
+        FinderiumTrafficTint *tint=[[FinderiumTrafficTint alloc] initWithFrame:self.bounds];
+        tint.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [self addSubview:tint];
+    }
+    return self;
+}
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (void)setNeedsDisplay:(BOOL)needsDisplay {
+    [super setNeedsDisplay:needsDisplay];
+    for (NSView *child in self.subviews) child.needsDisplay=needsDisplay;
+}
+@end
+
 @interface FinderiumWindowChrome : NSObject
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
@@ -968,12 +1005,20 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
 
 static void FICenterTrafficLights(NSWindow *window, FinderiumWindowChrome *chrome, NSRect tabFrame) {
     if (!chrome.trafficOrigins) chrome.trafficOrigins=[NSMapTable weakToStrongObjectsMapTable];
+    NSButton *close=[window standardWindowButton:NSWindowCloseButton];
+    CGFloat delta=0;
+    if (close && !close.isHiddenOrHasHiddenAncestor) {
+        NSRect rect=[close convertRect:close.bounds toView:nil];
+        delta=FIGeometry().trafficLeadingInset-NSMinX(rect);
+    }
     for (NSNumber *type in @[@(NSWindowCloseButton),@(NSWindowMiniaturizeButton),@(NSWindowZoomButton)]) {
         NSButton *button=[window standardWindowButton:type.integerValue];
         if (!button || button.isHiddenOrHasHiddenAncestor || !button.superview) continue;
         if (![chrome.trafficOrigins objectForKey:button]) [chrome.trafficOrigins setObject:[NSValue valueWithPoint:button.frame.origin] forKey:button];
         NSPoint axis=[button.superview convertPoint:NSMakePoint(0,NSMidY(tabFrame)) fromView:nil];
         NSPoint origin=button.frame.origin;
+        NSRect world=[button convertRect:button.bounds toView:nil];
+        origin.x=[button.superview convertPoint:NSMakePoint(NSMinX(world)+delta,NSMinY(world)) fromView:nil].x;
         origin.y=axis.y-NSHeight(button.frame)/2;
         [button setFrameOrigin:origin];
     }
@@ -1399,11 +1444,15 @@ void FIAttachTabStrip(NSWindow *window) {
     }
     NSSplitView *sidebarSplit = nil;
     CGFloat leading = 12.0;
+    NSButton *leadingClose=[window standardWindowButton:NSWindowCloseButton];
+    CGFloat trafficShift=0;
+    if (leadingClose && !leadingClose.isHiddenOrHasHiddenAncestor)
+        trafficShift=FIGeometry().trafficLeadingInset-NSMinX([leadingClose convertRect:leadingClose.bounds toView:nil]);
     for (NSNumber *type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
         NSButton *button = [window standardWindowButton:type.integerValue];
         if (!button || button.isHiddenOrHasHiddenAncestor) continue;
         NSRect rect = [button convertRect:button.bounds toView:nil];
-        leading = MAX(leading, NSMaxX(rect) + 14.0);
+        leading = MAX(leading, NSMaxX(rect) + trafficShift + FIGeometry().trafficTabGap);
     }
     // Track the native divider for toolbar navigation. The tab rail has its
     // own fixed leading edge after the traffic lights.
