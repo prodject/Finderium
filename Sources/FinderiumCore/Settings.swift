@@ -24,7 +24,26 @@ public enum FinderiumTabShape: String, CaseIterable {
     }
 }
 
+public enum FinderiumDensity: String, CaseIterable {
+    case compact, `default`, comfortable
+    public var title: String {
+        switch self {
+        case .compact: return L("Compact")
+        case .default: return L("Default")
+        case .comfortable: return L("Comfortable")
+        }
+    }
+}
+
 public enum FinderiumDefaults {
+    public static let interfaceDensity = "interfaceDensity"
+    public static var density: FinderiumDensity {
+        FinderiumDensity(rawValue: defaults().string(forKey: interfaceDensity) ?? "") ?? .default
+    }
+    public static func setDensity(_ density: FinderiumDensity) {
+        setValue(density.rawValue, for: interfaceDensity)
+    }
+
     public static let alternativeAppearance = "alternativeAppearanceEnabled"
     public static let liquidGlass = "liquidGlassEnabled"
     public static let clearGlass = "clearGlassEnabled"
@@ -112,6 +131,7 @@ public enum FinderiumDefaults {
             store.synchronize()
         }
         store.register(defaults: [
+            interfaceDensity: FinderiumDensity.default.rawValue,
             alternativeAppearance: false,
             liquidGlass: false,
             clearGlass: false,

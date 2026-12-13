@@ -1,8 +1,10 @@
 #import "FinderiumTweak.h"
+#import "FinderiumAlternativeDesign.h"
 #import <QuartzCore/QuartzCore.h>
 
 static void Settle(void);
 static void AddSidebar(NSWindow *window);
+static void Snapshot(NSWindow *window, NSString *name, NSString *output);
 
 // Exercise the actual AppKit integration without injecting into Finder or
 // changing user preferences. The test binary uses a separate preference suite.
@@ -155,8 +157,6 @@ static NSView *Find(NSView *root, NSString *name) {
     return nil;
 }
 static NSPoint ToolbarBackgroundPoint(NSWindow *window, CGFloat x) {
-    NSView *toolbar=Find(window.contentView.superview,@"NSToolbarView");
-    NSRect rect=[toolbar convertRect:toolbar.bounds toView:nil];
     CGFloat left=NSMinX(window.contentLayoutRect);
     if ([window.contentViewController isKindOfClass:NSSplitViewController.class]) {
         for (NSSplitViewItem *item in ((NSSplitViewController *)window.contentViewController).splitViewItems) {
@@ -167,14 +167,10 @@ static NSPoint ToolbarBackgroundPoint(NSWindow *window, CGFloat x) {
         }
     }
     // Sample the central toolbar's empty bottom padding, not the sidebar or a native bezel.
-    return NSMakePoint(MAX(x,left+8),NSMinY(rect)+2);
+    return NSMakePoint(MAX(x,left+8),NSMaxY(window.contentLayoutRect)+2);
 }
 static FinderiumTabStrip *Strip(NSWindow *window) {
-    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers) {
-        FinderiumTabStrip *strip = (FinderiumTabStrip *)Find(accessory.view, @"FinderiumTabStrip");
-        if (strip) return strip;
-    }
-    return nil;
+    return FIWindowTabStrip(window);
 }
 // Finder can expose a newly created/orphaned row before it has a color.
 @interface FITestTransientRow : NSTableRowView
@@ -247,6 +243,13 @@ static void AddSidebar(NSWindow *window) {
         [sidebarTitle.widthAnchor constraintEqualToConstant:180],
         [sidebarTitle.heightAnchor constraintEqualToConstant:22]
     ]];
+    // Finder's full-height sidebar can keep its own native content inset rather
+    // than following the window content-layout guide. Catch header paint over it.
+    NSTextField *unadjusted=[NSTextField labelWithString:@"Native sidebar row"];
+    unadjusted.identifier=@"sidebarUnadjustedRow";
+    unadjusted.frame=NSMakeRect(16,NSHeight(material.bounds)-102,170,20);
+    unadjusted.autoresizingMask=NSViewMinYMargin;
+    [material addSubview:unadjusted];
     NSTableRowView *nativeSidebarRow = [[NSTableRowView alloc] initWithFrame:NSMakeRect(12,100,170,22)];
     nativeSidebarRow.backgroundColor = NSColor.controlBackgroundColor;
     nativeSidebarRow.selected = YES;
@@ -294,13 +297,42 @@ static void VerifyGeometry(NSWindow *window) {
     NSRect tabs=[strip convertRect:strip.bounds toView:nil];
     NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
     NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
-    Check(fabs(NSMinX(tabs)-NSMaxX(traffic)-14)<=.5,[NSString stringWithFormat:@"Tabs do not start after traffic lights: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
-    Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,[NSString stringWithFormat:@"Traffic lights are not in the tab row: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
+    CGFloat leading=NSMaxX(traffic)+14;
+    if (FIAlternativeAppearance() && [window.contentViewController isKindOfClass:NSSplitViewController.class]) {
+        NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
+        for (NSSplitViewItem *item in split.splitViewItems) {
+            if (item.behavior!=NSSplitViewItemBehaviorSidebar || item.isCollapsed || item.viewController.view.isHiddenOrHasHiddenAncestor) continue;
+            NSRect column=[item.viewController.view convertRect:item.viewController.view.bounds toView:nil];
+            if (NSMinX(column)<=NSMinX(window.contentLayoutRect)+1) leading=MAX(leading,NSMaxX(column));
+        }
+    }
+    if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMinX(tabs)-leading)<=.5,[NSString stringWithFormat:@"Tabs do not start after traffic lights: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
+    if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,[NSString stringWithFormat:@"Traffic lights are not in the tab row: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
     Check(NSMaxX(tabs)<=NSWidth(window.frame)+.5,@"Tabs overflow the window");
-    NSView *toolbar=Find(window.contentView.superview,@"NSToolbarView");
+    NSView *nativeToolbar=FINativeToolbarView(window);
+    NSRect header=[nativeToolbar.superview convertRect:nativeToolbar.superview.bounds toView:nil];
+    Check(fabs(NSMaxY(tabs)-NSMaxY(header))<.5,[NSString stringWithFormat:@"Tab row does not meet the top of the window: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(window.frame)]);
+    NSView *toolbar=FINativeToolbarView(window);
     Check(toolbar!=nil,@"Native toolbar missing");
     NSRect tools=[toolbar convertRect:toolbar.bounds toView:nil];
-    Check(NSHeight(tools)>=30 && NSMinY(tabs)>=NSMaxY(tools)-.5,@"Tabs overlap native toolbar controls");
+    Check(NSHeight(tools)>=30,@"Native toolbar is collapsed");
+    NSView *padding=Find(nativeToolbar.superview,@"FinderiumToolbarSpace");
+    Check(padding!=nil,@"Toolbar density padding missing");
+    NSRect space=[padding convertRect:padding.bounds toView:nil];
+    NSRect band=NSUnionRect(tools,space);
+    band.size.height=NSMinY(tabs)-NSMinY(band);
+    Check(fabs(NSHeight(tabs)-FIGeometry().tabBarHeight)<.5,@"Tab row density is incorrect");
+    Check(fabs(NSHeight(band)-FIGeometry().toolbarHeight)<.5,[NSString stringWithFormat:@"Toolbar row density is incorrect: %@",NSStringFromRect(band)]);
+    CGFloat externalHeight=0;
+    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers)
+        if (![accessory.view isKindOfClass:NSClassFromString(@"FinderiumToolbarSpace")] &&
+            accessory.layoutAttribute==NSLayoutAttributeBottom && !accessory.hidden) externalHeight+=NSHeight(accessory.view.frame);
+    Check(fabs(NSHeight(header)-externalHeight-FIGeometry().tabBarHeight-FIGeometry().toolbarHeight)<.5,@"Header does not reserve the requested content space");
+    for (NSToolbarItem *item in window.toolbar.items) {
+        if (![item.itemIdentifier isEqual:@"com.apple.finder.BACK"] || !item.view || item.view.isHiddenOrHasHiddenAncestor) continue;
+        NSRect control=[item.view convertRect:item.view.bounds toView:nil];
+        Check(fabs(NSMidY(control)-(NSMinY(tabs)-FIGeometry().toolbarHeight/2))<.5,@"Native navigation is not centered in the toolbar row");
+    }
     NSView *surface=Find(toolbar,@"FinderiumToolbarBackdrop");
     Check(surface!=nil && surface.superview==toolbar,@"Shared toolbar background missing");
     Check([surface hitTest:NSMakePoint(10,10)]==nil,@"Toolbar background intercepts native controls");
@@ -350,7 +382,82 @@ static void Snapshot(NSWindow *window, NSString *name, NSString *output) {
     Check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"Snapshot failed");
 }
 
+static void TestSidebarHeaderRegression(NSString *output) {
+    SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES); SetFlag(@"hideNativeTabBar",YES);
+    SetFlag(@"liquidGlassEnabled",NO); SetFlag(@"clearGlassEnabled",NO);
+    CFPreferencesSetAppValue(CFSTR("interfaceDensity"),CFSTR("default"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    NSWindow *window=[[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(100,100,1000,400)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed=NO; window.title=@"Sidebar regression";
+    AddSidebar(window);
+    FITestFinderToolbar *delegate=[FITestFinderToolbar new];
+    NSToolbar *toolbar=[[FISharedToolbar alloc] initWithIdentifier:@"FinderiumRegression.SidebarHeader"];
+    toolbar.delegate=delegate;
+    toolbar.displayMode=NSToolbarDisplayModeIconOnly;
+    window.toolbar=toolbar;
+    window.toolbarStyle=NSWindowToolbarStyleUnified;
+    [window makeKeyAndOrderFront:nil]; Settle();
+    NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
+    NSView *sidebar=split.splitViewItems.firstObject.viewController.view;
+    NSView *nativeRow=nil;
+    for (NSView *child in sidebar.subviews) if ([child.identifier isEqualToString:@"sidebarUnadjustedRow"]) nativeRow=child;
+    Check(nativeRow!=nil,@"Native sidebar fixture missing");
+    NSRect originalRow=nativeRow.frame;
+    for (NSString *theme in @[@"chromium",@"glacier"]) for (NSNumber *alternative in @[@NO,@YES,@NO]) {
+        CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)theme,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CFPreferencesSetAppValue(CFSTR("tabDesign"),(__bridge CFStringRef)theme,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        SetFlag(@"alternativeAppearanceEnabled",alternative.boolValue);
+        FIApplyPreferences(); Settle(); FIAttachTabStrip(window); Settle();
+        Check(FIAlternativeAppearance()==alternative.boolValue,@"Alternative appearance cannot be toggled for the selected palette");
+        if ([theme isEqual:@"chromium"])
+            Check([[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"Chromium alternative lost its dark palette");
+        Check(NSEqualRects(nativeRow.frame,originalRow),@"Header moved the native sidebar row");
+        Check(sidebar.additionalSafeAreaInsets.top==0 && split.splitViewItems.firstObject.allowsFullHeightLayout,@"Header changed native sidebar layout");
+        NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
+        NSMutableArray<NSView *> *views=[NSMutableArray arrayWithObject:FINativeToolbarView(window).superview];
+        while (views.count) {
+            NSView *view=views.lastObject; [views removeLastObject];
+            if ([NSStringFromClass(view.class) isEqual:@"FinderiumToolbarBackdrop"] && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
+                NSRect paint=[view convertRect:view.bounds toView:nil];
+                Check(NSMinX(paint)>=NSMaxX(column)-.5,@"Custom toolbar paint overlaps the native sidebar");
+            }
+            [views addObjectsFromArray:view.subviews];
+        }
+        NSView *alternativeSurface=Find(window.contentView.superview,@"FinderiumAlternativeDesignSurface");
+        Check((alternativeSurface!=nil)==alternative.boolValue,@"Alternative renderer did not switch in or out");
+        [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
+        Snapshot(window,[NSString stringWithFormat:@"sidebar-%@-alternative-%d.png",theme,alternative.boolValue],output);
+    }
+    SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
+    [window close];
+    NSLog(@"PASS: native sidebar unchanged, central header clipping, Chromium/Glacier alternative switching");
+}
+
+static void SetFullscreen(NSWindow *window, BOOL enabled) {
+    __block BOOL finished=NO;
+    NSNotificationName name=enabled ? NSWindowDidEnterFullScreenNotification : NSWindowDidExitFullScreenNotification;
+    id observer=[NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:nil
+        usingBlock:^(NSNotification *note) { finished=YES; }];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [NSApp activateIgnoringOtherApps:YES];
+    [window makeKeyAndOrderFront:nil];
+    window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+    [window toggleFullScreen:nil];
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
+    while (!finished && deadline.timeIntervalSinceNow>0) {
+        NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.01]
+            inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    Check(finished,@"Fullscreen transition did not complete");
+    FIAttachTabStrip(window); Settle();
+
+}
+
 static void TestStockToolbarLayout(NSString *output) {
+    CFPreferencesSetAppValue(CFSTR("interfaceDensity"),CFSTR("default"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
     SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES);
     CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
     CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
@@ -392,8 +499,43 @@ static void TestStockToolbarLayout(NSString *output) {
     Check(NSMinX(caption)>=NSMaxX(nav)+8 && NSMaxX(caption)<=NSMinX(tools)-8,@"Folder title overlaps navigation or trailing tools");
     Check([title hitTest:NSMakePoint(2,2)]==nil,@"Folder title intercepts native toolbar input");
     VerifyGeometry(window);
-    NSView *toolbarView=Find(window.contentView.superview,@"NSToolbarView");
-    Check(fabs(toolbarView.bounds.origin.y-(toolbarView.isFlipped ? -2 : 2))<.01,@"Toolbar is missing its 2-point top inset");
+    NSView *toolbarView=FINativeToolbarView(window);
+    Check(isfinite(toolbarView.bounds.origin.y),@"Toolbar origin is invalid");
+    NSRect tabRow=[Strip(window) convertRect:Strip(window).bounds toView:nil];
+    NSRect navAxis=[back convertRect:back.bounds toView:nil];
+    Check(fabs(NSMidY(navAxis)-(NSMinY(tabRow)-FIGeometry().toolbarHeight/2))<.5,@"Native toolbar controls do not share the row axis");
+    Check(fabs(NSHeight(modes.bounds)-FIGeometry().controlHeight)<.5,[NSString stringWithFormat:@"Native view-mode control has the wrong height: %@",NSStringFromRect(modes.bounds)]);
+    for (NSString *density in @[@"compact",@"comfortable",@"default",@"unknown"]) {
+        CFPreferencesSetAppValue(CFSTR("interfaceDensity"),(__bridge CFStringRef)density,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        FIApplyPreferences(); Settle(); VerifyGeometry(window);
+        Check(NSEqualRects(window.frame,originalFrame),@"Changing interface density resized the outer window");
+        for (NSString *shape in @[@"chromium",@"compact",@"capsule",@"slanted",@"rounded"]) {
+            CFPreferencesSetAppValue(CFSTR("tabShape"),(__bridge CFStringRef)shape,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            FIApplyPreferences(); Settle(); VerifyGeometry(window);
+        }
+        NSRect rail=[Strip(window) convertRect:Strip(window).bounds toView:nil];
+        NSRect control=[back convertRect:back.bounds toView:nil];
+        Check(fabs(NSMidY(control)-(NSMinY(rail)-FIGeometry().toolbarHeight/2))<.5,@"Density change misaligned native navigation");
+        for (NSView *tab in [Strip(window) valueForKey:@"tabs"]) {
+            NSView *icon=[tab valueForKey:@"iconView"];
+            NSView *close=[tab valueForKey:@"closeButton"];
+            NSTextField *label=[tab valueForKey:@"label"];
+            Check(fabs(NSHeight(tab.bounds)-FIGeometry().tabHeight)<.5,@"Tab top inset/height incorrect");
+            Check(NSEqualSizes(icon.frame.size,NSMakeSize(16,16)),@"Folder icon dimensions incorrect");
+            Check(NSEqualSizes(close.frame.size,NSMakeSize(24,24)),@"Close hit target dimensions incorrect");
+            Check(fabs(label.font.pointSize-13)<.01,@"Tab label font size incorrect");
+            Check(fabs(NSMidY(icon.frame)-NSMidY(close.frame))<.01,@"Tab icon and close control axes differ");
+        }
+    }
+    CFPreferencesSetAppValue(CFSTR("interfaceDensity"),CFSTR("default"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    CFPreferencesSetAppValue(CFSTR("tabShape"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    FIApplyPreferences(); Settle();
+    NSRect targetRect=[back convertRect:back.bounds toView:nil];
+    NSPoint lowerHit=NSMakePoint(NSMidX(targetRect),NSMinY(targetRect)+2);
+    NSView *frameRoot=back.window.contentView.superview;
+    NSView *hit=[frameRoot hitTest:lowerHit];
+    Check(hit==back || [hit isDescendantOf:back],@"Reserved toolbar padding blocks native control input");
+    Check(NSHeight(back.visibleRect)>=FIGeometry().controlHeight-.5,@"Native navigation is clipped by the resized header");
     NSRect insetNavigation=[back convertRect:back.bounds toView:nil];
     FITestViewModeControl *modeControl=(FITestViewModeControl *)modes;
     NSUInteger sizeWrites=modeControl.sizeWrites, styleWrites=modeControl.styleWrites;
@@ -403,6 +545,16 @@ static void TestStockToolbarLayout(NSString *output) {
     Check([modeControl imageForSegment:0]!=nil,@"Stock toolbar lost the first view-mode icon");
     [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
     Snapshot(window,@"stock-navigation-wide.png",output);
+    NSView *activeTab=[[Strip(window) valueForKey:@"tabs"] firstObject];
+    NSRect activeRect=[activeTab convertRect:activeTab.bounds toView:nil];
+    Check(!NSIsEmptyRect(activeTab.visibleRect),@"The tab scroll view clipped its document");
+    NSString *imagePath=[output stringByAppendingPathComponent:@"stock-navigation-wide.png"];
+    NSView *sidebarColumn=((NSSplitViewController *)window.contentViewController).splitViewItems.firstObject.viewController.view;
+    NSRect seamSidebar=[sidebarColumn convertRect:sidebarColumn.bounds toView:nil];
+    CGFloat seamX=MAX(NSMidX(activeRect),NSMaxX(seamSidebar)+8);
+    NSColor *tabEdge=SampleBackground(window,imagePath,NSMakePoint(seamX,NSMinY(activeRect)+1));
+    NSColor *toolbarEdge=SampleBackground(window,imagePath,NSMakePoint(seamX,NSMinY(activeRect)-1));
+    Check(ColorDifference(tabEdge,toolbarEdge)<.02,@"Active tab has a visible seam against the toolbar");
     window.title=@"Renamed project"; FIAttachTabStrip(window);
     Check([((NSTextField *)title).stringValue isEqual:window.title],@"Folder title did not update after navigation");
     for (NSNumber *width in @[@800,@640,@520]) {
@@ -416,6 +568,28 @@ static void TestStockToolbarLayout(NSString *output) {
     }
     Snapshot(window,@"stock-navigation-narrow.png",output);
     [window setFrame:originalFrame display:YES]; Settle();
+    NSWindow *sibling=[[FITestBrowserWindow alloc] initWithContentRect:originalFrame
+        styleMask:window.styleMask backing:NSBackingStoreBuffered defer:NO];
+    sibling.releasedWhenClosed=NO; sibling.title=@"Fullscreen companion";
+    AddSidebar(sibling);
+    sibling.toolbar=[[FISharedToolbar alloc] initWithIdentifier:@"FinderiumRegression.FullscreenCompanion"];
+    sibling.toolbar.delegate=delegate;
+    sibling.toolbar.displayMode=NSToolbarDisplayModeIconOnly;
+    [sibling setFrame:originalFrame display:NO];
+    FIAttachTabStrip(sibling);
+    [window.tabGroup addWindow:sibling];
+    window.tabGroup.selectedWindow=window;
+    SetFullscreen(window,YES);
+    VerifyGeometry(window);
+    Check(fabs(NSHeight(FINativeToolbarView(window).window.frame)-FIGeometry().tabBarHeight-FIGeometry().toolbarHeight)<.5,
+        @"Fullscreen retained an empty native tab-row reservation");
+    NSView *fullscreenTab=[[Strip(window) valueForKey:@"tabs"] firstObject];
+    Check([fullscreenTab accessibilityPerformPress],@"Fullscreen tab selection used the toolbar host instead of the Finder tab group");
+    SetFullscreen(window,NO);
+    [window.tabGroup removeWindow:sibling];
+    [sibling close];
+    VerifyGeometry(window);
+    Check(NSEqualRects(window.frame,originalFrame),@"Fullscreen changed the restored outer frame");
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences(); Settle();
     Check(NSEqualPoints(toolbarView.bounds.origin,NSZeroPoint),@"Stopping did not restore the toolbar origin");
     Check(Find(window.contentView.superview,@"FinderiumFolderTitle")==nil && window.toolbarStyle==NSWindowToolbarStyleUnified,@"Stop did not restore the stock toolbar");
@@ -434,7 +608,8 @@ static void TestChromiumPalette(void) {
     CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
     CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
     SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES);
-    NSArray *effects=@[@"clearGlassEnabled",@"liquidGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled",@"alternativeAppearanceEnabled"];
+    SetFlag(@"alternativeAppearanceEnabled",NO);
+    NSArray *effects=@[@"clearGlassEnabled",@"liquidGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled"];
     for (NSString *key in effects) {
         SetFlag(key,YES);
         Check(!FIFlag(key,YES),@"Chromium enabled an incompatible effect");
@@ -648,6 +823,10 @@ int main(int argc, const char *argv[]) {
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app finishLaunching];
+        if (argc > 1 && [@(argv[1]) isEqualToString:@"--sidebar-header-only"]) {
+            @try { TestSidebarHeaderRegression(argc>2 ? @(argv[2]) : NSTemporaryDirectory()); return 0; }
+            @catch (NSException *exception) { NSLog(@"Sidebar header test failed: %@",exception.reason); return 1; }
+        }
         if (argc > 1 && [@(argv[1]) isEqualToString:@"--stock-layout-only"]) {
             @try { TestStockToolbarLayout(argc>2 ? @(argv[2]) : NSTemporaryDirectory()); return 0; }
             @catch (NSException *exception) { NSLog(@"Stock toolbar test failed: %@",exception.reason); return 1; }
@@ -797,7 +976,7 @@ int main(int argc, const char *argv[]) {
                 for (NSBezierPath *known in shapeFamilies) if (CGPathEqualToPath(known.CGPath,outline.CGPath)) knownShape=YES;
                 if (!knownShape) [shapeFamilies addObject:outline];
                 Check(NSWidth(((NSView *)[geometryTab valueForKey:@"iconView"]).frame)==16 &&
-                    NSWidth(((NSView *)[geometryTab valueForKey:@"closeButton"]).frame)==18,@"Theme changed icon/button dimensions");
+                    NSWidth(((NSView *)[geometryTab valueForKey:@"closeButton"]).frame)==24,@"Theme changed icon/button dimensions");
                 Check(host.tabGroup.windows.count == 4, @"Design changed native tab membership");
                 Check(Find(host.contentView.superview,@"FinderiumWindowGlass")==nil,@"Whole-window glass must not be added");
                 Check(host.opaque==originalOpaque,@"Theme forced window transparency");
@@ -832,7 +1011,7 @@ int main(int argc, const char *argv[]) {
                 Check(nativeRow.selected && [nativeRow.backgroundColor isEqual:NSColor.controlBackgroundColor] &&
                     Find(nativeRow, @"FinderiumFileSeparator") == nil, @"Theme changed a native sidebar row");
                 sidebarColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(40,280));
-                headerColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], NSMakePoint(950,360));
+                headerColors[design] = SampleBackground(host, [output stringByAppendingPathComponent:[design stringByAppendingString:@".png"]], ToolbarBackgroundPoint(host,950));
                 NSView *surface = Find(host.contentView.superview, @"FinderiumDesignSurface");
                 Check(surface != nil && [surface hitTest:NSMakePoint(2,2)] == nil, @"Glass background intercepts native input");
             }
@@ -995,8 +1174,10 @@ int main(int argc, const char *argv[]) {
                 FIApplyPreferences(); Settle(); FIAttachTabStrip(host); Settle();
                 NSRect rail=[Strip(host) convertRect:Strip(host).bounds toView:nil];
                 NSView *sidebar=((NSSplitViewController *)host.contentViewController).splitViewItems.firstObject.viewController.view;
-                NSRect sidebarRect=[sidebar convertRect:sidebar.bounds toView:nil];
-                Check(fabs(NSMinX(rail)-NSMaxX(sidebarRect))<1,@"Alternative rail does not start after the sidebar like 5327fd1");
+                NSButton *zoom=[host standardWindowButton:NSWindowZoomButton];
+                NSRect lights=[zoom convertRect:zoom.bounds toView:nil];
+                NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
+                Check(fabs(NSMinX(rail)-MAX(NSMaxX(lights)+14,NSMaxX(column)))<1,@"Alternative rail does not retain its native sidebar boundary");
                 Check(Find(host.contentView.superview,@"FinderiumDesignSurface")==nil,@"Modern and alternative surfaces are active together");
                 BOOL custom=![design isEqual:@"chromium"];
                 Check((Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")!=nil)==custom,@"Historical tint was not installed");
@@ -1026,7 +1207,7 @@ int main(int argc, const char *argv[]) {
                     Find(host.contentView.superview,@"FinderiumAlternativeWindowGlass")==nil &&
                     Find(host.contentView.superview,@"FinderiumAlternativeDesignRim")==nil && Find(host.contentView.superview,@"FinderiumSidebarTint")==nil,@"Alternative renderer was not removed");
                 Check(sidebar.additionalSafeAreaInsets.top==0,@"Alternative sidebar inset leaked into modern mode");
-                Check(!((CALayer *)[tab valueForKey:@"fillLayer"]).hidden,@"Modern tab fill was not restored");
+                Check(((CALayer *)[tab valueForKey:@"fillLayer"]).hidden==[[tab valueForKey:@"selected"] boolValue],@"Modern tab surface mode was not restored");
                 Check([FITabShape() isEqual:alternativeShape],@"Alternative appearance overwrote the chosen tab shape");
             }
             // Glass and the opacity control remain independent in the alternative renderer.

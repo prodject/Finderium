@@ -8,17 +8,18 @@
 static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, SEL action) {
     NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tooltip];
     NSImageSymbolConfiguration *config =
-        [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightRegular];
+        [NSImageSymbolConfiguration configurationWithPointSize:FIGeometry().toolbarIconSize weight:NSFontWeightRegular];
     NSImage *small = [image imageWithSymbolConfiguration:config];
     NSButton *button = [NSButton buttonWithImage:small ?: image target:target action:action];
-    button.bordered = NO;
+    button.bordered = YES;
+    button.bezelStyle = NSBezelStyleGlass;
     button.imageScaling = NSImageScaleProportionallyDown;
     button.contentTintColor = NSColor.secondaryLabelColor;
     button.toolTip = tooltip;
-    NSLayoutConstraint *width=[button.widthAnchor constraintEqualToConstant:32];
+    NSLayoutConstraint *width=[button.widthAnchor constraintEqualToConstant:FIGeometry().controlRadius*2];
     width.identifier=@"FinderiumChromeButtonWidth";
     width.active=YES;
-    [button.heightAnchor constraintEqualToConstant:32].active = YES;
+    [button.heightAnchor constraintEqualToConstant:FIGeometry().controlHeight].active = YES;
     return button;
 }
 
@@ -32,7 +33,7 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
 @implementation FinderiumChromeBar
 
 - (instancetype)initWithHostWindow:(NSWindow *)window {
-    self = [super initWithFrame:NSMakeRect(0, 0, 400, 40)];
+    self = [super initWithFrame:NSMakeRect(0, 0, 400, FIGeometry().toolbarHeight)];
     if (self) {
         _hostWindow = window;
 
@@ -52,7 +53,7 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
         [self addSubview:_leftGroup];
 
         _titleLabel = [NSTextField labelWithString:@""];
-        _titleLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+        _titleLabel.font = [NSFont systemFontOfSize:FIGeometry().titleFontSize weight:NSFontWeightSemibold];
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
         _titleLabel.maximumNumberOfLines = 1;
         _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -72,21 +73,21 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
         [self addSubview:_rightGroup];
 
         [NSLayoutConstraint activateConstraints:@[
-            [_leftGroup.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10],
+            [_leftGroup.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:FIGeometry().toolbarPadding],
             [_leftGroup.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-            [_rightGroup.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
+            [_rightGroup.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-FIGeometry().toolbarPadding],
             [_rightGroup.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-            [_titleLabel.leadingAnchor constraintEqualToAnchor:_leftGroup.trailingAnchor constant:8],
-            [_titleLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:_leftGroup.trailingAnchor constant:FIGeometry().groupSpacing],
+            [_titleLabel.firstBaselineAnchor constraintEqualToAnchor:self.centerYAnchor constant:-(_titleLabel.font.ascender+_titleLabel.font.descender)/2],
             [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_rightGroup.leadingAnchor
-                                                                constant:-8]
+                                                                constant:-FIGeometry().groupSpacing]
         ]];
     }
     return self;
 }
 
 - (void)layout {
-    CGFloat width=MIN(32,MAX(24,(NSWidth(self.bounds)-80)/7));
+    CGFloat width=MIN(FIGeometry().controlHeight,MAX(24,(NSWidth(self.bounds)-80)/7));
     NSArray *buttons=[self.leftGroup.arrangedSubviews arrayByAddingObjectsFromArray:self.rightGroup.arrangedSubviews];
     for (NSView *button in buttons) for (NSLayoutConstraint *constraint in button.constraints)
         if ([constraint.identifier isEqual:@"FinderiumChromeButtonWidth"] && fabs(constraint.constant-width)>.1) constraint.constant=width;

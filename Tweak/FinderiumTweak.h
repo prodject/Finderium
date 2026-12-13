@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import "FinderiumPalettes.generated.h"
+#import "FinderiumGeometry.h"
 
 #ifndef FINDERIUM_RELEASE_VERSION
 #define FINDERIUM_RELEASE_VERSION "development"
@@ -62,8 +63,10 @@ static inline NSColor *FIChromeColor(NSWindow *window) {
 }
 /// Scale only toolbar images, preserving native control layout and input handling.
 CGFloat FIToolbarIconScale(void);
+NSView *_Nullable FINativeToolbarView(NSWindow *window);
 void FIApplyToolbarIconScale(NSView *root, CGFloat scale);
 void FIApplyPreferences(void);
+void FIDrawToolbarSurface(NSView *view);
 BOOL FIFlag(NSString *key, BOOL fallback);
 BOOL FIIsFolderWindow(NSWindow *window);
 NSWindow *_Nullable FIActiveFolderWindow(void);
@@ -75,6 +78,8 @@ NSWindow *_Nullable FIActiveFolderWindow(void);
 @property (nonatomic, readonly) BOOL reordering;
 @property (nonatomic, weak) NSWindow *hostWindow;
 @end
+
+FinderiumTabStrip *_Nullable FIWindowTabStrip(NSWindow *window);
 
 @interface FinderiumChromeBar : NSView
 - (instancetype)initWithHostWindow:(NSWindow *)window;

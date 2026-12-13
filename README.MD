@@ -30,8 +30,10 @@ Finder handles conflicts, permissions, dialogs, and undo. Changing the clipboard
 
 ### Appearance
 
+- Interface density: **Compact** (34 pt tabs / 40 pt toolbar), **Default** (42 / 48 pt), and **Comfortable** (46 / 56 pt). Density applies independently of the color palette and tab shape.
+
 - **18 appearance presets**, including Chromium, Glacier, Pearl, Obsidian, Candy, Mist, Aurora, Twilight, and Spectrum.
-- **Chromium** is a fixed dark, opaque theme with 19 color roles and no Finderium blur, glass or gradients. Incompatible effect controls are disabled while preserving their values for other themes. Native toolbar groups, view-mode controls and search-field bezels retain their AppKit appearance and layout.
+- **Chromium** uses 19 color roles and is dark and opaque by default, without Finderium blur, glass or gradients. Incompatible effect controls are disabled while preserving their values. Alternative appearance can be enabled explicitly, including with Chromium. Native toolbar groups, view-mode controls and search-field bezels retain their AppKit appearance and layout.
 - Independent tab **shape** and **color**: Chromium, Compact, Capsule, Slanted, and Rounded shapes can be combined with a palette.
 - A Finder-wide palette sets window and tab colors; tab colors can then be overridden separately.
 - **Frosted Lavender** includes dedicated colors for inactive tabs, sidebar gradient, selection, alternating rows, text, separators and blue accents. Its previous saved theme identifier is preserved.

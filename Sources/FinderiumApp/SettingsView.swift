@@ -67,6 +67,7 @@ final class SettingsViewController: NSViewController {
     private let installButton = NSButton()
     private let uninstallButton = NSButton()
     private var designs: [String: NSPopUpButton] = [:]
+    private var densityPopup: NSPopUpButton?
     private var shapePopup: NSPopUpButton?
     private let flatAppearanceNote = NSTextField(wrappingLabelWithString: L("Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes."))
     private var toolbarIconSlider: NSSlider?
@@ -214,6 +215,7 @@ final class SettingsViewController: NSViewController {
         addSeparator(to: tabs)
         addDesign(L("Дизайн Finder"), key: FinderiumDefaults.finderDesign, to: tabs)
         addSeparator(to: tabs)
+        addDensity(to: tabs)
         addShape(to: tabs)
         addSeparator(to: tabs)
         addDesign(L("Цвет вкладок"), key: FinderiumDefaults.tabDesign, to: tabs)
@@ -421,6 +423,24 @@ final class SettingsViewController: NSViewController {
         row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: detail == nil ? 40 : 64).isActive = true
     }
+    private func addDensity(to stack: NSStackView) {
+        let popup = NSPopUpButton()
+        popup.addItems(withTitles: FinderiumDensity.allCases.map(\.title))
+        popup.setAccessibilityLabel(L("Interface density"))
+        popup.target = self
+        popup.action = #selector(densityChanged(_:))
+        let row = NSStackView(views: [label(L("Interface density"), size: 13, weight: .medium), NSView(), popup])
+        row.spacing = 12
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        densityPopup = popup
+    }
+    @objc private func densityChanged(_ sender: NSPopUpButton) {
+        guard FinderiumDensity.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+        FinderiumDefaults.setDensity(FinderiumDensity.allCases[sender.indexOfSelectedItem])
+        refresh()
+    }
     private func addShape(to stack: NSStackView) {
         let popup = NSPopUpButton()
         popup.addItems(withTitles: FinderiumTabShape.allCases.map(\.title))
@@ -543,12 +563,13 @@ final class SettingsViewController: NSViewController {
         extensionVersionLabel.stringValue = "\(L("Extension version")): \(Installer.installedExtensionVersion)" + (Installer.extensionNeedsUpdate ? " · " + L("Update required") : "")
         updateLabel.stringValue = L(AppUpdater.shared.message) + (AppUpdater.shared.detail.isEmpty ? "" : " · " + AppUpdater.shared.detail)
         let flat = FinderiumDefaults.design(for: FinderiumDefaults.finderDesign).usesFlatAppearance
-        let alternative = !flat && FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
-        flatAppearanceNote.isHidden = !flat
-        switches[FinderiumDefaults.alternativeAppearance]?.isEnabled = !flat
+        let alternative = FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
+        let fixed = flat && !alternative
+        flatAppearanceNote.isHidden = !fixed
+        switches[FinderiumDefaults.alternativeAppearance]?.isEnabled = true
         shapePopup?.isEnabled = true
         switches[FinderiumDefaults.toolbarTint]?.isEnabled = !alternative
-        toolbarTintRow?.isHidden = flat || alternative || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
+        toolbarTintRow?.isHidden = fixed || alternative || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
         toolbarTintSlider?.integerValue = FinderiumDefaults.toolbarTintIntensity
         toolbarTintLabel?.stringValue = "\(FinderiumDefaults.toolbarTintIntensity)%"
         transparencySlider?.isEnabled = true
@@ -557,8 +578,9 @@ final class SettingsViewController: NSViewController {
         for key in [FinderiumDefaults.contentTint, FinderiumDefaults.tabColors] {
             switches[key]?.isEnabled = !alternative
         }
+        densityPopup?.selectItem(at: FinderiumDensity.allCases.firstIndex(of: FinderiumDefaults.density) ?? 1)
         shapePopup?.selectItem(at: FinderiumTabShape.allCases.firstIndex(of: FinderiumDefaults.shape) ?? 0)
-        transparencyRow?.isHidden = flat || !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
+        transparencyRow?.isHidden = fixed || !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
         transparencySlider?.integerValue = FinderiumDefaults.transparency
         transparencyLabel?.stringValue = "\(FinderiumDefaults.transparency)%"
         for (key, popup) in designs {
@@ -577,8 +599,8 @@ final class SettingsViewController: NSViewController {
         installButton.isEnabled = !installing && !AppUpdater.shared.busy
         uninstallButton.isEnabled = Installer.isInstalled && !installing && !AppUpdater.shared.busy
         for (key, toggle) in switches { toggle.state = FinderiumDefaults.flag(key) ? .on : .off }
-        if flat {
-            for key in [FinderiumDefaults.alternativeAppearance, FinderiumDefaults.liquidGlass, FinderiumDefaults.clearGlass,
+        if fixed {
+            for key in [FinderiumDefaults.liquidGlass, FinderiumDefaults.clearGlass,
                         FinderiumDefaults.toolbarTint, FinderiumDefaults.contentTint] {
                 switches[key]?.state = .off
                 switches[key]?.isEnabled = false

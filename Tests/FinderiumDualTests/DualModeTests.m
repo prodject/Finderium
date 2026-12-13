@@ -244,7 +244,11 @@ int main(void) {
                 while (paintViews.count) {
                     NSView *view=paintViews.lastObject; [paintViews removeLastObject];
                     NSString *name=NSStringFromClass(view.class);
-                    if (([name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumAlternativeWindowGlass"] || [name isEqual:@"FinderiumToolbarBackdrop"]) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
+                    if ([name isEqual:@"FinderiumToolbarBackdrop"] && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
+                        NSRect paint=[view convertRect:view.bounds toView:nil];
+                        Check(NSMinY(paint)>=NSMaxY(host.contentLayoutRect)-.5,@"Shared toolbar background overlaps native file content");
+                    }
+                    if (([name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumAlternativeWindowGlass"] ) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
                         NSRect paint=[view convertRect:view.bounds toView:nil];
                         Check(NSMinX(paint)>=NSMaxX(leftColumn)-.5 && NSMaxX(paint)<=NSMinX(rightColumn)+.5,@"Dual Mode central paint overlaps a native sidebar column");
                     }

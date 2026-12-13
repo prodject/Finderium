@@ -15,6 +15,7 @@ static NSString *FIAlternativeTheme(NSString *theme) {
 }
 BOOL FIAlternativeDesignDark(NSString *theme) {
     theme=FIAlternativeTheme(theme);
+    if ([theme isEqual:@"chromium"]) return YES;
     return [@[@"obsidian", @"aurora", @"twilight", @"spectrum", @"glacier"] containsObject:theme];
 }
 NSColor *FIAlternativeDesignAccent(NSString *theme, NSUInteger index) {
@@ -34,6 +35,7 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
     if (FIPaletteHasRole(theme,@"Sidebar bottom"))
         return @[FIPaletteColor(theme,@"Toolbar"),FIPaletteColor(theme,@"Active tab"),FIPaletteColor(theme,@"Sidebar bottom")];
     theme=FIAlternativeTheme(theme);
+    if ([theme isEqual:@"chromium"]) return @[FIPaletteColor(theme,@"Toolbar"),FIPaletteColor(theme,@"Active tab"),FIPaletteColor(theme,@"Sidebar")];
     if ([theme isEqual:@"obsidian"]) return @[FIThemeColor(.035,.05,.09), FIThemeColor(.12,.15,.23), FIThemeColor(.025,.035,.065)];
     if ([theme isEqual:@"candy"]) return @[FIThemeColor(.98,.75,.91), FIThemeColor(.78,.76,1), FIThemeColor(.64,.91,.96)];
     if ([theme isEqual:@"mist"]) return @[FIThemeColor(.88,.92,.97), FIThemeColor(.98,.99,1), FIThemeColor(.79,.85,.92)];
@@ -264,7 +266,7 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
     static char stateKey;
     FinderiumAlternativeDesignState *state = objc_getAssociatedObject(window, &stateKey);
     NSString *theme = FIAlternativeTheme(FIDesign(@"finderDesign"));
-    if (!enabled || !FIFlag(@"serviceEnabled", YES) || [theme isEqualToString:@"chromium"]) {
+    if (!enabled || !FIFlag(@"serviceEnabled", YES)) {
         if (state) {
             window.appearance = state.appearance;
             window.opaque = state.opaque;
@@ -440,8 +442,7 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
             }
         }
         NSString *name = NSStringFromClass(view.class);
-        BOOL header = [name containsString:@"NSTitlebarView"] || [name containsString:@"NSToolbarView"] ||
-            [name isEqual:@"FinderiumToolbarBackdrop"];
+        BOOL header = [name containsString:@"NSTitlebarView"] || [name containsString:@"NSToolbarView"];
         BOOL sidebar = NO;
         if ([view isKindOfClass:NSVisualEffectView.class]) {
             NSVisualEffectMaterial material = ((NSVisualEffectView *)view).material;
@@ -484,10 +485,8 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
         state.glass.cornerRadius=0;
     }
     CGFloat tabBottom = NSMaxY(root.bounds);
-    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers) {
-        if ([accessory.view isKindOfClass:FinderiumTabStrip.class])
-            tabBottom = NSMinY([accessory.view convertRect:accessory.view.bounds toView:nil]);
-    }
+    FinderiumTabStrip *strip=FIWindowTabStrip(window);
+    if (strip) tabBottom=NSMinY([strip convertRect:strip.bounds toView:nil]);
     for (NSView *owner in targets) {
         // Sidebar tint is separate, uniform and clipped to the native region.
         // Native materials, rows and safe-area insets remain untouched.

@@ -116,6 +116,7 @@ static void FIBrowserInsets(id object, SEL selector, NSEdgeInsets insets) {
 @property (nonatomic, strong) NSView *view;
 @property (nonatomic, strong) NSView *body;
 @property (nonatomic, strong) FinderiumChromeBar *bar;
+@property (nonatomic, strong) NSLayoutConstraint *barHeight;
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *embeddingConstraints;
 @end
 @implementation FinderiumBorrowedPane
@@ -267,11 +268,12 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     pane.bar.translatesAutoresizingMaskIntoConstraints = NO;
     [pane.view addSubview:pane.body];
     [pane.view addSubview:pane.bar];
+    pane.barHeight=[pane.bar.heightAnchor constraintEqualToConstant:FIGeometry().toolbarHeight];
     [NSLayoutConstraint activateConstraints:@[
         [pane.bar.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
         [pane.bar.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
         [pane.bar.topAnchor constraintEqualToAnchor:pane.view.topAnchor],
-        [pane.bar.heightAnchor constraintEqualToConstant:44],
+        pane.barHeight,
         [pane.body.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
         [pane.body.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
         [pane.body.topAnchor constraintEqualToAnchor:pane.bar.bottomAnchor],
@@ -458,6 +460,8 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
 + (void)refreshAll {
     for (NSWindow *host in FIPairs()) {
         FinderiumDualPair *pair = [FIPairs() objectForKey:host];
+        pair.left.barHeight.constant=FIGeometry().toolbarHeight;
+        pair.right.barHeight.constant=FIGeometry().toolbarHeight;
         [pair.left.bar refresh];
         [pair.right.bar refresh];
         [pair.split setNeedsLayout:YES];

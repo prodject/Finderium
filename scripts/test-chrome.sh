@@ -13,7 +13,9 @@ xcrun clang -fobjc-arc -fmodules -Wall -Wextra -Wno-unused-parameter \
     "$ROOT/Tweak/FinderiumChrome.m" \
     -framework Cocoa -framework CoreImage -framework ApplicationServices -framework UniformTypeIdentifiers \
     -o "$TEST_BUILD/chrome-tests"
-if [[ "${FINDERIUM_TEST_STOCK_LAYOUT_ONLY:-0}" == "1" ]]; then
+if [[ "${FINDERIUM_TEST_SIDEBAR_HEADER_ONLY:-0}" == "1" ]]; then
+    "$TEST_BUILD/chrome-tests" --sidebar-header-only "$OUTPUT"
+elif [[ "${FINDERIUM_TEST_STOCK_LAYOUT_ONLY:-0}" == "1" ]]; then
     "$TEST_BUILD/chrome-tests" --stock-layout-only "$OUTPUT"
 elif [[ "${FINDERIUM_TEST_CHROMIUM_ONLY:-0}" == "1" ]]; then
     "$TEST_BUILD/chrome-tests" --chromium-only
