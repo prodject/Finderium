@@ -83,7 +83,13 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
     return self;
 }
 
+- (void)layout {
+    [super layout];
+    FIApplyToolbarIconScale(self, FIToolbarIconScale());
+}
+
 - (void)refresh {
+    FIApplyToolbarIconScale(self, FIToolbarIconScale());
     NSArray *titles = @[FIText(@"Back", @"Назад"), FIText(@"Forward", @"Вперёд"),
         FIText(@"Icons", @"Значки"), FIText(@"List", @"Список"), FIText(@"Columns", @"Колонки"),
         FIText(@"Gallery", @"Галерея"), FIText(@"Search", @"Поиск")];

@@ -19,6 +19,10 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @end
 @implementation FinderiumTabBackdrop
 - (void)drawRect:(NSRect)dirtyRect {
+    NSString *theme=FIDesign(@"tabDesign");
+    if (FIPaletteHasRole(theme,@"Inactive tab")) {
+        [FIPaletteColor(theme,@"Tab strip") setFill]; NSRectFill(self.bounds); return;
+    }
     if (FIAlternativeAppearance()) {
         NSRect rail=self.bounds; rail.size.height=MIN(2,NSHeight(rail));
         NSGradient *shade=[[NSGradient alloc] initWithStartingColor:[NSColor.separatorColor colorWithAlphaComponent:.22] endingColor:NSColor.clearColor];
@@ -172,24 +176,26 @@ static NSColor *FITextOnColor(NSColor *background) {
 - (void)updateAppearanceAnimated:(BOOL)animated {
     if (!self.fillLayer) return;
     NSString *theme=FIDesign(@"tabDesign");
-    BOOL alternative=FIAlternativeAppearance();
+    BOOL alternative=FIAlternativeAppearance() && !FIPaletteIsFlat(theme);
     self.fillLayer.hidden=alternative; self.edgeLayer.hidden=alternative;
     if (alternative) {
         BOOL dark=[theme isEqual:@"chromium"] ? [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua] : FIAlternativeDesignDark(theme);
-        NSColor *text=dark ? NSColor.whiteColor : NSColor.blackColor;
-        self.label.textColor=self.secondLabel.textColor=[text colorWithAlphaComponent:self.selected ? 1 : .78];
+        BOOL detailed=FIPaletteHasRole(theme,@"Primary text");
+        NSString *inactiveRole=FIPaletteHasRole(theme,@"Inactive text") ? @"Inactive text" : @"Secondary text";
+        NSColor *text=detailed ? FIPaletteColor(theme,self.selected ? @"Primary text" : inactiveRole) : dark ? NSColor.whiteColor : NSColor.blackColor;
+        self.label.textColor=self.secondLabel.textColor=[text colorWithAlphaComponent:detailed || self.selected ? 1 : .78];
         self.closeButton.contentTintColor=self.label.textColor;
         self.markerLayer.hidden=YES; self.pairDivider.hidden=YES;
         return;
     }
     NSColor *strip=FIWindowPalette(self.window,theme,@"Tab strip");
-    NSColor *top=self.selected ? FIWindowPalette(self.window,theme,@"Active tab") : strip;
+    BOOL detailed = FIPaletteHasRole(theme,@"Inactive tab");
+    NSColor *inactive = detailed ? FIPaletteColor(theme,@"Inactive tab") : strip;
+    NSColor *top=self.selected ? FIWindowPalette(self.window,theme,@"Active tab") : inactive;
     NSRect windowRect=[self convertRect:self.bounds toView:nil];
     NSColor *toolbar=FIModernToolbarTintColor(self.window,NSMidX(windowRect)/MAX(1,NSWidth(self.window.frame)));
-    if (self.selected && [theme isEqual:@"chromium"] && FIFlag(@"toolbarTintEnabled",NO))
-        top=[toolbar blendedColorWithFraction:.12 ofColor:NSColor.whiteColor];
-    NSColor *bottom=self.selected ? toolbar : strip;
-    if (self.hovered && !self.selected) top=bottom=[strip blendedColorWithFraction:.16 ofColor:FIWindowPalette(self.window,theme,@"Active tab")];
+    NSColor *bottom=self.selected ? (detailed ? top : toolbar) : inactive;
+    if (self.hovered && !self.selected) top=bottom=FIPaletteHasRole(theme,@"Tab hover") ? FIPaletteColor(theme,@"Tab hover") : [strip blendedColorWithFraction:.16 ofColor:FIWindowPalette(self.window,theme,@"Active tab")];
     NSArray *colors=@[(__bridge id)top.CGColor,(__bridge id)bottom.CGColor];
     if (![self.fillLayer.colors isEqual:colors]) {
         NSArray *from=((CAGradientLayer *)self.fillLayer.presentationLayer).colors ?: self.fillLayer.colors;
@@ -207,10 +213,11 @@ static NSColor *FITextOnColor(NSColor *background) {
             [self.fillLayer addAnimation:fade forKey:@"appearance"];
         }
     }
-    NSColor *text=FITextOnColor([top blendedColorWithFraction:.5 ofColor:bottom]);
-    self.label.textColor=self.secondLabel.textColor=[text colorWithAlphaComponent:self.selected ? 1 : .78];
+    NSString *inactiveRole=FIPaletteHasRole(theme,@"Inactive text") ? @"Inactive text" : @"Secondary text";
+    NSColor *text=detailed ? FIPaletteColor(theme,self.selected ? @"Primary text" : inactiveRole) : FITextOnColor([top blendedColorWithFraction:.5 ofColor:bottom]);
+    self.label.textColor=self.secondLabel.textColor=[text colorWithAlphaComponent:detailed || self.selected ? 1 : .78];
     self.closeButton.contentTintColor=self.label.textColor;
-    self.edgeLayer.strokeColor=[text colorWithAlphaComponent:self.selected ? .14 : .07].CGColor;
+    self.edgeLayer.strokeColor=(detailed ? FIPaletteColor(theme,@"Separator") : [text colorWithAlphaComponent:self.selected ? .14 : .07]).CGColor;
     self.pairDivider.layer.backgroundColor=[text colorWithAlphaComponent:.16].CGColor;
     self.pairDivider.hidden=!self.paired;
     self.markerLayer.hidden=!FIFlag(@"tabColorsEnabled",NO);
@@ -220,7 +227,7 @@ static NSColor *FITextOnColor(NSColor *background) {
 
 - (void)drawRect:(NSRect)dirtyRect {
     [self updateAppearanceAnimated:NO];
-    if (FIAlternativeAppearance()) FIDrawAlternativeTab(self,FIDesign(@"tabDesign"),self.selected,self.hovered,self.paired,[self tabOutline],(NSUInteger)MAX(0,self.closeButton.tag));
+    if (FIAlternativeAppearance() && !FIPaletteIsFlat(FIDesign(@"tabDesign"))) FIDrawAlternativeTab(self,FIDesign(@"tabDesign"),self.selected,self.hovered,self.paired,[self tabOutline],(NSUInteger)MAX(0,self.closeButton.tag));
 }
 
 - (void)layout {

@@ -12,10 +12,156 @@ NSString *const FIFinderiumPreferencesSuite = @"com.finderium.shared";
 NSString *const FIStatusPath = @"/tmp/finderium.status";
 #endif
 
+#pragma mark - Toolbar icon size
+
+@interface FinderiumToolbarImageState : NSObject
+@property (nonatomic, strong) NSImage *original;
+@property (nonatomic, strong) NSImage *applied;
+@property (nonatomic) NSSize appliedSize;
+@end
+@implementation FinderiumToolbarImageState
+@end
+
+static const void *FIToolbarImagesKey = &FIToolbarImagesKey;
+static NSHashTable<NSControl *> *FIToolbarIconControls(void) {
+    static NSHashTable *controls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ controls = [NSHashTable weakObjectsHashTable]; });
+    return controls;
+}
+CGFloat FIToolbarIconScale(void) {
+    if (!FIFlag(@"serviceEnabled", YES)) return 1;
+    id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("toolbarIconScalePercent"),
+        (__bridge CFStringRef)FIFinderiumPreferencesSuite));
+    double percent = [value isKindOfClass:NSNumber.class] ? [value doubleValue] : 100;
+    return isfinite(percent) ? MIN(125, MAX(80, percent)) / 100 : 1;
+}
+
+static NSImage *FIImageForToolbarSlot(NSControl *control, NSInteger slot) {
+    if ([control isKindOfClass:NSSegmentedControl.class])
+        return [(NSSegmentedControl *)control imageForSegment:slot];
+    return slot == 0 ? ((NSButton *)control).image : ((NSButton *)control).alternateImage;
+}
+static void FISetToolbarSlotImage(NSControl *control, NSInteger slot, NSImage *image) {
+    if ([control isKindOfClass:NSSegmentedControl.class])
+        [(NSSegmentedControl *)control setImage:image forSegment:slot];
+    else if (slot == 0) ((NSButton *)control).image = image;
+    else ((NSButton *)control).alternateImage = image;
+}
+static void FIRestoreToolbarControlImages(NSControl *control) {
+    NSDictionary<NSNumber *, FinderiumToolbarImageState *> *states = objc_getAssociatedObject(control, FIToolbarImagesKey);
+    for (NSNumber *key in states) {
+        if ([control isKindOfClass:NSSegmentedControl.class] && key.integerValue >= ((NSSegmentedControl *)control).segmentCount) continue;
+        FinderiumToolbarImageState *state = states[key];
+        // Finder can replace an icon during validation. Never restore over that update.
+        if (FIImageForToolbarSlot(control, key.integerValue) == state.applied)
+            FISetToolbarSlotImage(control, key.integerValue, state.original);
+    }
+    objc_setAssociatedObject(control, FIToolbarImagesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void FIRestoreAllToolbarIcons(void) {
+    for (NSControl *control in FIToolbarIconControls().allObjects) FIRestoreToolbarControlImages(control);
+    [FIToolbarIconControls() removeAllObjects];
+}
+static void FIScaleToolbarSlot(NSControl *control, NSInteger slot, CGFloat scale, NSSize available) {
+    NSImage *current = FIImageForToolbarSlot(control, slot);
+    NSMutableDictionary<NSNumber *, FinderiumToolbarImageState *> *states = objc_getAssociatedObject(control, FIToolbarImagesKey);
+    if (!current) { [states removeObjectForKey:@(slot)]; return; }
+    if (!states) {
+        states = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(control, FIToolbarImagesKey, states, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [FIToolbarIconControls() addObject:control];
+    }
+    FinderiumToolbarImageState *state = states[@(slot)];
+    if (!state || (current != state.applied && current != state.original)) {
+        state = [FinderiumToolbarImageState new];
+        state.original = current;
+        states[@(slot)] = state;
+    }
+    NSSize base = state.original.size;
+    if (!isfinite(base.width) || !isfinite(base.height) || base.width <= 0 || base.height <= 0 ||
+        available.width <= 0 || available.height <= 0) return;
+    // Bound the glyph within the existing native cell; never resize controls,
+    // constraints, toolbar items, search fields or the toolbar itself.
+    CGFloat factor = MIN(scale, MIN(available.width / base.width, available.height / base.height));
+    factor = MIN(factor, 28 / MAX(base.width, base.height));
+    NSSize size = NSMakeSize(base.width * factor, base.height * factor);
+    if (current == state.applied && NSEqualSizes(size, state.appliedSize)) return;
+    NSImageSymbolConfiguration *configuration = [NSImageSymbolConfiguration
+        configurationWithPointSize:MAX(1, size.height) weight:NSFontWeightRegular];
+    NSImage *symbol = [state.original imageWithSymbolConfiguration:configuration];
+    NSImage *image = [(symbol ?: state.original) copy];
+    image.size = size;
+    state.applied = image;
+    state.appliedSize = size;
+    FISetToolbarSlotImage(control, slot, image);
+    control.needsDisplay = YES;
+}
+void FIApplyToolbarIconScale(NSView *root, CGFloat scale) {
+    if (!root || !isfinite(scale)) return;
+    scale = MIN(1.25, MAX(.8, scale));
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:root];
+    while (views.count) {
+        NSView *view = views.lastObject;
+        [views removeLastObject];
+        if ([view isKindOfClass:NSButton.class] || [view isKindOfClass:NSSegmentedControl.class]) {
+            NSControl *control = (NSControl *)view;
+            if (fabs(scale - 1) < .001) FIRestoreToolbarControlImages(control);
+            else if ([control isKindOfClass:NSButton.class]) {
+                NSButton *button = (NSButton *)control;
+                if (button.imagePosition != NSImageOnly && button.title.length) { FIRestoreToolbarControlImages(button); continue; }
+                NSSize available = NSMakeSize(MAX(0, NSWidth(button.bounds) - 8), MAX(0, NSHeight(button.bounds) - 6));
+                FIScaleToolbarSlot(button, 0, scale, available);
+                FIScaleToolbarSlot(button, 1, scale, available);
+            } else {
+                NSSegmentedControl *segments = (NSSegmentedControl *)control;
+                for (NSInteger index = 0; index < segments.segmentCount; index++) {
+                    if ([segments labelForSegment:index].length) {
+                        NSMutableDictionary *states = objc_getAssociatedObject(segments, FIToolbarImagesKey);
+                        FinderiumToolbarImageState *state = states[@(index)];
+                        if (state && [segments imageForSegment:index] == state.applied)
+                            [segments setImage:state.original forSegment:index];
+                        [states removeObjectForKey:@(index)];
+                        continue;
+                    }
+                    CGFloat width = [segments widthForSegment:index];
+                    if (width <= 0 && segments.segmentCount > 0) width = NSWidth(segments.bounds) / segments.segmentCount;
+                    CGFloat menu = [segments menuForSegment:index] ? 10 : 0;
+                    NSSize available = NSMakeSize(MAX(0, width - 12 - menu), MAX(0, NSHeight(segments.bounds) - 6));
+                    FIScaleToolbarSlot(segments, index, scale, available);
+                }
+            }
+            // Native controls own their internal drawing views. Do not visit those.
+            continue;
+        }
+        if ([view isKindOfClass:NSTextField.class]) continue;
+        [views addObjectsFromArray:view.subviews];
+    }
+}
+static void FIApplyNativeToolbarIconScale(NSWindow *window) {
+    if (!window.toolbar || !window.contentView.superview) return;
+    CGFloat scale = FIToolbarIconScale();
+    if (fabs(scale - 1) < .001 && FIToolbarIconControls().count == 0) return;
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView.superview];
+    while (views.count) {
+        NSView *view = views.lastObject;
+        [views removeLastObject];
+        if (view == window.contentView) continue;
+        if ([NSStringFromClass(view.class) containsString:@"NSToolbarView"]) {
+            FIApplyToolbarIconScale(view, scale);
+            // Only the toolbar, never the tab strip, sidebar or file contents.
+            continue;
+        }
+        [views addObjectsFromArray:view.subviews];
+    }
+}
+
 #pragma mark - Preferences
 
 BOOL FIFlag(NSString *key, BOOL fallback) {
     if (![key isEqualToString:@"serviceEnabled"] && !FIFlag(@"serviceEnabled", YES)) return NO;
+    if (FIPaletteIsFlat(FIDesign(@"finderDesign")) &&
+        [@[@"liquidGlassEnabled",@"clearGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled",@"alternativeAppearanceEnabled"] containsObject:key]) return NO;
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)FIFinderiumPreferencesSuite);
     if (!value) return fallback;
@@ -152,7 +298,12 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
         return;
     }
     if ([self.role isEqual:@"Content"]) color=[color colorWithAlphaComponent:FIBackgroundOpacity()];
-    if (self.sidebar) color = [color colorWithAlphaComponent:.16];
+    if (self.sidebar && FIPaletteHasRole(self.theme,@"Sidebar bottom")) {
+        NSGradient *gradient = [[NSGradient alloc] initWithStartingColor:[color colorWithAlphaComponent:.16]
+            endingColor:[FIPaletteColor(self.theme,@"Sidebar bottom") colorWithAlphaComponent:.16]];
+        [gradient drawInRect:self.bounds angle:self.isFlipped ? 90 : -90]; return;
+    }
+    if (self.sidebar && !FIPaletteIsFlat(self.theme)) color = [color colorWithAlphaComponent:.16];
     [color setFill];
     NSRectFill(self.bounds);
 }
@@ -204,6 +355,10 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
 - (void)drawRect:(NSRect)dirtyRect {
     BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+    NSString *theme = FIDesign(@"finderDesign");
+    if (FIPaletteHasRole(theme,@"Separator") && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+        [FIPaletteColor(theme,@"Separator") setFill]; NSRectFill(self.bounds); return;
+    }
     CGFloat opacity = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? .40 : dark ? .16 : .13;
     [[(dark ? NSColor.whiteColor : NSColor.blackColor) colorWithAlphaComponent:opacity] setFill];
     NSRectFill(self.bounds);
@@ -268,7 +423,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
     static char stateKey;
     FinderiumDesignState *state = objc_getAssociatedObject(window, &stateKey);
     NSString *theme = FIDesign(@"finderDesign");
-    if (!enabled || !FIFlag(@"serviceEnabled", YES) || ([theme isEqualToString:@"chromium"] && !FIFlag(@"liquidGlassEnabled",NO) && !FIFlag(@"contentTintEnabled",NO) && !FITransparentBackground())) {
+    if (!enabled || !FIFlag(@"serviceEnabled", YES)) {
         if (state) {
             window.appearance = state.appearance;
             window.backgroundColor = state.windowBackground;
@@ -312,13 +467,13 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
         state.separators = [NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(window, &stateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSAppearance *appearance = [theme isEqual:@"chromium"] ? state.appearance : [NSAppearance appearanceNamed:FIDesignDark(theme) ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    NSAppearance *appearance = [NSAppearance appearanceNamed:FIDesignDark(theme) ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     if (window.appearance != appearance) window.appearance = appearance;
     NSColor *content = FIWindowPalette(window,theme, @"Content");
     BOOL glass=FIFlag(@"liquidGlassEnabled",NO) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
     BOOL translucent=glass || FITransparentBackground();
     BOOL decorated=translucent || FIFlag(@"contentTintEnabled",NO);
-    window.opaque=translucent ? NO : state.opaque;
+    window.opaque=FIPaletteIsFlat(theme) ? YES : translucent ? NO : state.opaque;
     window.backgroundColor=translucent ? NSColor.clearColor : content;
     NSColor *fileBackground=decorated ? NSColor.clearColor : content;
     NSView *root = window.contentView.superview;
@@ -428,8 +583,113 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
     }
 }
 
+@interface FinderiumPaletteDecoration : NSView
+@property (nonatomic, strong) NSColor *stroke;
+@property (nonatomic) CGFloat radius;
+@end
+@implementation FinderiumPaletteDecoration
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (void)drawRect:(NSRect)dirtyRect {
+    CGFloat pixel = 1 / MAX(1,self.window.backingScaleFactor);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,pixel/2,pixel/2)
+        xRadius:self.radius yRadius:self.radius];
+    if (self.stroke) { [self.stroke setStroke]; path.lineWidth=pixel; [path stroke]; }
+}
+@end
+// Additional palette roles are opt-in. Keep exact native properties so switching
+// themes, renderers or stopping the service restores the previous behavior.
+static const void *FIDetailedPaletteKey = &FIDetailedPaletteKey;
+static void FIRestoreDetailedPalette(NSWindow *window) {
+    NSMapTable<NSView *, NSDictionary *> *saved = objc_getAssociatedObject(window, FIDetailedPaletteKey);
+    for (NSView *view in saved) {
+        NSDictionary *values = [saved objectForKey:view];
+        if (values[@"owned"]) { [view removeFromSuperview]; continue; }
+        if ([view isKindOfClass:NSTextField.class]) {
+            id color = values[@"text"];
+            ((NSTextField *)view).textColor = color == NSNull.null ? nil : color;
+        } else if ([view isKindOfClass:NSTableRowView.class]) {
+            NSTableRowView *row = (NSTableRowView *)view;
+            row.backgroundColor = values[@"background"] == NSNull.null ? nil : values[@"background"];
+            row.selectionHighlightStyle = [values[@"selectionStyle"] integerValue];
+        }
+    }
+    objc_setAssociatedObject(window, FIDetailedPaletteKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void FIApplyDetailedPalette(NSWindow *window) {
+    NSString *theme = FIDesign(@"finderDesign");
+    if (!FIFlag(@"serviceEnabled",YES) || !FIPaletteHasRole(theme,@"Primary text") || !window.contentView) return;
+    BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    NSMapTable<NSView *, NSDictionary *> *saved = [NSMapTable weakToStrongObjectsMapTable];
+    objc_setAssociatedObject(window, FIDetailedPaletteKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSSet *sidebars = FISidebarRoots(window);
+    BOOL flat=FIPaletteIsFlat(theme);
+    NSView *frame=window.contentView.superview;
+    if (flat && frame && FIPaletteHasRole(theme,@"Window border")) {
+        FinderiumPaletteDecoration *border=[[FinderiumPaletteDecoration alloc] initWithFrame:frame.bounds];
+        border.stroke=FIPaletteColor(theme,@"Window border"); border.radius=18;
+        border.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [frame addSubview:border positioned:NSWindowAbove relativeTo:nil];
+        [saved setObject:@{@"owned":@YES} forKey:border];
+    }
+    NSMapTable<NSTableRowView *, NSTableView *> *rowTables = [NSMapTable strongToStrongObjectsMapTable];
+    NSHashTable<NSView *> *visited = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:frame ?: window.contentView];
+    while (views.count) {
+        NSView *view = views.lastObject; [views removeLastObject];
+        if ([visited containsObject:view]) continue;
+        [visited addObject:view];
+        NSString *name = NSStringFromClass(view.class);
+        if ([view isKindOfClass:FinderiumPaletteDecoration.class] || [view isKindOfClass:FinderiumTabStrip.class]) continue;
+        // A toolbar is managed as a unit by Finder/AppKit. Changing the native
+        // segment style or search bezel rebuilds its cells during validation.
+        // Sibling backgrounds also interfere with native group layout and can
+        // cover individual symbols. Theme the toolbar surface, not its controls.
+        if ([name containsString:@"NSToolbarView"] || [name isEqual:@"FinderiumChromeBar"]) continue;
+        if ([view isKindOfClass:NSControl.class] && ![view isDescendantOf:window.contentView]) continue;
+        if ([name containsString:@"QuickLook"] || [name hasPrefix:@"QL"] || [name containsString:@"WebView"] ||
+            [view isKindOfClass:NSTextView.class] || [view isKindOfClass:NSSearchField.class]) continue;
+        if ([view isKindOfClass:NSTableView.class]) {
+            NSTableView *table = (NSTableView *)view;
+            [table enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *row, NSInteger index) {
+                [rowTables setObject:table forKey:row];
+                [views addObject:row];
+            }];
+        }
+        if ([view isKindOfClass:NSTableRowView.class]) {
+            NSTableRowView *row = (NSTableRowView *)view;
+            NSTableView *table = [rowTables objectForKey:row];
+            for (NSView *parent = row.superview; !table && parent; parent = parent.superview)
+                if ([parent isKindOfClass:NSTableView.class]) { table = (NSTableView *)parent; break; }
+            NSInteger index = table ? [table rowForView:row] : -1;
+            BOOL sidebar = table.style == NSTableViewStyleSourceList;
+            for (NSView *root in sidebars) if (row == root || [row isDescendantOf:root]) { sidebar = YES; break; }
+            if (index >= 0 && !row.isGroupRowStyle && !(contrast && row.isSelected)) {
+                [saved setObject:@{@"background":row.backgroundColor ?: NSNull.null,
+                    @"selectionStyle":@(row.selectionHighlightStyle)} forKey:row];
+                if (row.isSelected) {
+                    row.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+                    row.backgroundColor = FIPaletteColor(theme,sidebar && FIPaletteHasRole(theme,@"Sidebar selection") ? @"Sidebar selection" : @"Selection");
+                } else if (!sidebar) {
+                    NSString *role = index % 2 ? @"Alternating row" : @"Content";
+                    row.backgroundColor = [FIPaletteColor(theme,role) colorWithAlphaComponent:FIBackgroundOpacity()];
+                }
+            }
+        } else if ([view isKindOfClass:NSTextField.class]) {
+            NSTextField *text = (NSTextField *)view;
+            if (!text.isEditable && (text.isEnabled || FIPaletteHasRole(theme,@"Disabled text")) && !contrast) {
+                [saved setObject:@{@"text":text.textColor ?: NSNull.null} forKey:text];
+                BOOL secondary = [text.textColor isEqual:NSColor.secondaryLabelColor] || [text.textColor isEqual:NSColor.tertiaryLabelColor];
+                text.textColor = FIPaletteColor(theme,!text.isEnabled ? @"Disabled text" : secondary ? @"Secondary text" : @"Primary text");
+            }
+        }
+        [views addObjectsFromArray:view.subviews];
+    }
+}
+
 // Restore the outgoing renderer before the other captures the native state.
 static void FIApplyWindowDesign(NSWindow *window) {
+    FIRestoreDetailedPalette(window);
     if (FIAlternativeAppearance()) {
         FIApplyCurrentWindowDesign(window,NO);
         FIApplyAlternativeWindowDesign(window,YES);
@@ -437,6 +697,7 @@ static void FIApplyWindowDesign(NSWindow *window) {
         FIApplyAlternativeWindowDesign(window,NO);
         FIApplyCurrentWindowDesign(window,YES);
     }
+    FIApplyDetailedPalette(window);
 }
 
 #pragma mark - Tab strip
@@ -445,6 +706,10 @@ static void FIApplyWindowDesign(NSWindow *window) {
 @end
 @implementation FinderiumToolbarBackdrop
 - (void)drawRect:(NSRect)dirtyRect {
+    NSString *theme=FIDesign(@"finderDesign");
+    if (FIPaletteHasRole(theme,@"Primary text") && FIAlternativeAppearance()) {
+        [FIPaletteColor(theme,@"Toolbar") setFill]; NSRectFill(self.bounds); return;
+    }
     if (FIAlternativeAppearance()) {
 
     NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:[NSColor.blackColor colorWithAlphaComponent:0.03]
@@ -795,6 +1060,7 @@ void FIAttachTabStrip(NSWindow *window) {
     if (!FIIsFolderWindow(window)) return;
     FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
     if (chrome.updating || chrome.strip.reordering) return;
+    FIApplyNativeToolbarIconScale(window);
     if ([FinderiumDualMode isBorrowedWindow:window]) { FIApplyWindowDesign(window); return; }
     NSRect originalFrame = window.frame;
     if (!FIFlag(@"tabsEnabled", YES)) {
@@ -981,6 +1247,7 @@ void FIAttachTabStrip(NSWindow *window) {
     }
     [window.contentView.superview layoutSubtreeIfNeeded];
     chrome.toolbarBackdrop.needsDisplay=YES;
+    FIApplyNativeToolbarIconScale(window);
     FIApplyWindowDesign(window);
     [chrome.strip refresh];
     chrome.updating = NO;
@@ -1147,6 +1414,7 @@ static void FIWriteServiceStatus(void) {
 
 void FIApplyPreferences(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    if (fabs(FIToolbarIconScale() - 1) < .001) FIRestoreAllToolbarIcons();
     if (!FIFlag(@"dualModeEnabled", YES) || !FIFlag(@"tabsEnabled", YES)) [FinderiumDualMode restoreAll];
     if (!FIFlag(@"cutPasteEnabled", YES)) FIClearCutIntent();
     for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
@@ -1168,6 +1436,10 @@ static void FIInstall(void) {
     }];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:NSTableViewSelectionDidChangeNotification object:nil
+        queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+            if ([note.object isKindOfClass:NSView.class]) FIAttachTabStrip(((NSView *)note.object).window);
+        }];
     [center addObserverForName:NSSplitViewDidResizeSubviewsNotification object:nil
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
             if ([note.object isKindOfClass:NSView.class]) FIAttachTabStrip(((NSView *)note.object).window);

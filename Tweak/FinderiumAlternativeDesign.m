@@ -7,6 +7,7 @@
 BOOL FIAlternativeAppearance(void) { return FIFlag(@"alternativeAppearanceEnabled",NO); }
 // Palettes introduced after the historical revision use the closest original style.
 static NSString *FIAlternativeTheme(NSString *theme) {
+    if (FIPaletteHasRole(theme,@"Primary text")) return theme;
     NSDictionary *aliases=@{@"classicLight":@"pearl",@"classicLightRU":@"pearl",@"midnightBlue":@"obsidian",
         @"charcoalDarkRU":@"obsidian",@"colorRibbon":@"candy",@"floatingGlass":@"glacier",
         @"sideTabs":@"pearl",@"minimalList":@"mist",@"stackedTabs":@"candy"};
@@ -17,6 +18,7 @@ BOOL FIAlternativeDesignDark(NSString *theme) {
     return [@[@"obsidian", @"aurora", @"twilight", @"spectrum", @"glacier"] containsObject:theme];
 }
 NSColor *FIAlternativeDesignAccent(NSString *theme, NSUInteger index) {
+    if (FIPaletteHasRole(theme,@"Accent")) return FIPaletteColor(theme,@"Accent");
     theme=FIAlternativeTheme(theme);
     if ([theme isEqualToString:@"candy"] || [theme isEqualToString:@"spectrum"])
         return [NSColor colorWithCalibratedHue:fmod(0.60 + index * 0.19, 1.0) saturation:0.65 brightness:0.95 alpha:1];
@@ -29,6 +31,8 @@ static NSColor *FIThemeColor(CGFloat r, CGFloat g, CGFloat b) {
     return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1];
 }
 static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
+    if (FIPaletteHasRole(theme,@"Sidebar bottom"))
+        return @[FIPaletteColor(theme,@"Toolbar"),FIPaletteColor(theme,@"Active tab"),FIPaletteColor(theme,@"Sidebar bottom")];
     theme=FIAlternativeTheme(theme);
     if ([theme isEqual:@"obsidian"]) return @[FIThemeColor(.035,.05,.09), FIThemeColor(.12,.15,.23), FIThemeColor(.025,.035,.065)];
     if ([theme isEqual:@"candy"]) return @[FIThemeColor(.98,.75,.91), FIThemeColor(.78,.76,1), FIThemeColor(.64,.91,.96)];
@@ -55,6 +59,10 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
     BOOL transparent=FITransparentBackground() && !contrast;
     BOOL glass=FIFlag(@"liquidGlassEnabled",NO) && !reduce && !contrast;
     CGFloat opacity=transparent ? FIBackgroundOpacity() : glass ? (luminous ? .42 : .60) : 1;
+    if (FIPaletteHasRole(self.theme,@"Primary text") && !self.sidebar) {
+        [[FIPaletteColor(self.theme,@"Content") colorWithAlphaComponent:opacity] setFill];
+        NSRectFill(self.bounds); return;
+    }
     if (self.sidebar) {
         [[FIThemePalette(self.theme)[1] colorWithAlphaComponent:.16] setFill];
         NSRectFill(self.bounds);
@@ -164,6 +172,10 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
 - (void)drawRect:(NSRect)dirtyRect {
     BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+    NSString *theme=FIDesign(@"finderDesign");
+    if (FIPaletteHasRole(theme,@"Separator") && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+        [FIPaletteColor(theme,@"Separator") setFill]; NSRectFill(self.bounds); return;
+    }
     CGFloat opacity = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? .40 : dark ? .16 : .13;
     [[(dark ? NSColor.whiteColor : NSColor.blackColor) colorWithAlphaComponent:opacity] setFill];
     NSRectFill(self.bounds);
@@ -179,6 +191,11 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
     CGFloat alpha=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? 0 : .35;
+    if (FIPaletteHasRole(self.theme,@"Sidebar bottom")) {
+        NSGradient *gradient = [[NSGradient alloc] initWithStartingColor:[FIPaletteColor(self.theme,@"Sidebar") colorWithAlphaComponent:alpha]
+            endingColor:[FIPaletteColor(self.theme,@"Sidebar bottom") colorWithAlphaComponent:alpha]];
+        [gradient drawInRect:self.bounds angle:self.isFlipped ? 90 : -90]; return;
+    }
     NSArray<NSColor *> *palette=FIThemePalette(self.theme);
     NSColor *color=[palette[0] blendedColorWithFraction:.25 ofColor:palette[1]];
     [[color colorWithAlphaComponent:alpha] setFill];
@@ -542,6 +559,7 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
 
 void FIDrawAlternativeTab(NSView *view, NSString *theme, BOOL selected, BOOL hovered, BOOL paired, NSBezierPath *outline, NSUInteger index) {
     theme=FIAlternativeTheme(theme);
+    BOOL detailed=FIPaletteHasRole(theme,@"Inactive tab");
     BOOL dark = [[view.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
     NSColor *base = dark ? [NSColor colorWithWhite:selected ? 0.19 : 0.13 alpha:selected ? 0.92 : 0.65]
@@ -561,6 +579,7 @@ void FIDrawAlternativeTab(NSView *view, NSString *theme, BOOL selected, BOOL hov
             NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
             base = [base colorWithAlphaComponent:1];
     }
+    if (detailed) base=FIPaletteColor(theme,selected ? @"Active tab" : @"Inactive tab");
     [NSGraphicsContext saveGraphicsState];
     NSShadow *shadow = [NSShadow new];
     shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:selected ? 0.23 : 0.10];
@@ -578,9 +597,10 @@ void FIDrawAlternativeTab(NSView *view, NSString *theme, BOOL selected, BOOL hov
     NSGradient *sheen = [[NSGradient alloc] initWithStartingColor:
         [NSColor.whiteColor colorWithAlphaComponent:dark ? 0.015 : 0.03]
         endingColor:[NSColor.whiteColor colorWithAlphaComponent:selected ? 0.15 : hovered ? 0.13 : 0.065]];
-    [sheen drawInBezierPath:outline angle:90];
+    if (!detailed) [sheen drawInBezierPath:outline angle:90];
     [(dark ? [NSColor.whiteColor colorWithAlphaComponent:selected ? 0.30 : 0.14]
         : [NSColor.blackColor colorWithAlphaComponent:selected ? 0.19 : 0.10]) setStroke];
+    if (detailed) [FIPaletteColor(theme,@"Separator") setStroke];
     outline.lineWidth = 0.5;
     [outline stroke]; // Open bottom joins the active tab to the control surface.
     if (custom && (luminous || [theme isEqualToString:@"spectrum"])) {
@@ -608,10 +628,6 @@ NSColor *FIModernToolbarTintColor(NSWindow *window, CGFloat position) {
     CGFloat amount=([value isKindOfClass:NSNumber.class] ? [value doubleValue] : 60)/100;
     amount=MIN(1,MAX(0,amount));
     NSString *theme=FIDesign(@"finderDesign");
-    if ([theme isEqual:@"chromium"]) {
-        BOOL dark=[[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-        theme=dark ? @"obsidian" : @"pearl";
-    }
     NSArray<NSColor *> *palette=FIThemePalette(theme);
     CGFloat x=MIN(1,MAX(0,position))*2;
     NSUInteger segment=x<1 ? 0 : 1;

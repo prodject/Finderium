@@ -6,7 +6,7 @@ static inline NSDictionary *FIPaletteCatalog(void) {
     static NSDictionary *catalog;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ catalog = @{
-        @"chromium": @{@"Tab strip": @"#DEDEE9", @"Active tab": @"#FAFAFC", @"Toolbar": @"#F4F4F8", @"Sidebar": @"#E3E8F2", @"Content": @"#FEFEFE"},
+        @"chromium": @{@"Tab strip": @"#202124", @"Active tab": @"#35363A", @"Inactive tab": @"#202124", @"Tab hover": @"#2D2E31", @"Toolbar": @"#35363A", @"Sidebar": @"#292A2D", @"Sidebar selection": @"#414247", @"Content": @"#202124", @"Alternating row": @"#292A2D", @"Search field": @"#202124", @"Toolbar button": @"#414247", @"Separator": @"#3C4043", @"Window border": @"#525357", @"Primary text": @"#F1F3F4", @"Secondary text": @"#9AA0A6", @"Inactive text": @"#BDC1C6", @"Disabled text": @"#5F6368", @"Accent": @"#8AB4F8", @"Selection": @"#394B66"},
         @"glacier": @{@"Tab strip": @"#3A568E", @"Active tab": @"#9FB3E4", @"Toolbar": @"#698FC0", @"Sidebar": @"#3C4A8A", @"Content": @"#3D5A91"},
         @"pearl": @{@"Tab strip": @"#E8E9F5", @"Active tab": @"#F9F8FB", @"Toolbar": @"#F4F4F9", @"Sidebar": @"#F0EEF4", @"Content": @"#FAF9FC"},
         @"obsidian": @{@"Tab strip": @"#222434", @"Active tab": @"#41424E", @"Toolbar": @"#26272F", @"Sidebar": @"#1F202B", @"Content": @"#12131A"},
@@ -15,7 +15,7 @@ static inline NSDictionary *FIPaletteCatalog(void) {
         @"aurora": @{@"Tab strip": @"#A553BB", @"Active tab": @"#4B44C9", @"Toolbar": @"#3D3D77", @"Sidebar": @"#513C8F", @"Content": @"#373996"},
         @"twilight": @{@"Tab strip": @"#2D286F", @"Active tab": @"#5C3B92", @"Toolbar": @"#232143", @"Sidebar": @"#23224B", @"Content": @"#261F52"},
         @"spectrum": @{@"Tab strip": @"#1E1D36", @"Active tab": @"#513A8C", @"Toolbar": @"#1C1C25", @"Sidebar": @"#25233C", @"Content": @"#161520"},
-        @"classicLightRU": @{@"Tab strip": @"#D6D6EC", @"Active tab": @"#F5F5FA", @"Toolbar": @"#E0E2ED", @"Sidebar": @"#DFE0F2", @"Content": @"#FCFCFD"},
+        @"classicLightRU": @{@"Tab strip": @"#D6D6EC", @"Active tab": @"#F5F5FA", @"Inactive tab": @"#CED0E7", @"Toolbar": @"#E0E2ED", @"Sidebar": @"#DFE0F2", @"Sidebar bottom": @"#DDD2E9", @"Selection": @"#C4C5D6", @"Content": @"#FCFCFD", @"Alternating row": @"#EFF0F3", @"Separator": @"#D8D9E2", @"Primary text": @"#17171C", @"Secondary text": @"#62636E", @"Accent": @"#007AFF"},
         @"midnightBlue": @{@"Tab strip": @"#1D1724", @"Active tab": @"#37407A", @"Toolbar": @"#181D2B", @"Sidebar": @"#212434", @"Content": @"#111C32"},
         @"classicLight": @{@"Tab strip": @"#DEDEE9", @"Active tab": @"#FAFAFC", @"Toolbar": @"#F4F4F8", @"Sidebar": @"#E3E8F2", @"Content": @"#FEFEFE"},
         @"colorRibbon": @{@"Tab strip": @"#CCCAD6", @"Active tab": @"#7CA2EC", @"Toolbar": @"#E6E2F8", @"Sidebar": @"#CFCEEA", @"Content": @"#F0EFF4"},
@@ -27,10 +27,12 @@ static inline NSDictionary *FIPaletteCatalog(void) {
     }; });
     return catalog;
 }
+static inline BOOL FIPaletteIsFlat(NSString *theme) { return [@[@"chromium"] containsObject:theme]; }
+static inline BOOL FIPaletteHasRole(NSString *theme, NSString *role) {
+    return FIPaletteCatalog()[theme][role] != nil;
+}
 static inline NSColor *FIPaletteColor(NSString *theme, NSString *role) {
-    if ([theme isEqualToString:@"chromium"] && [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
-        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua]) theme = @"obsidian";
-    NSString *hex = FIPaletteCatalog()[theme][role] ?: FIPaletteCatalog()[@"chromium"][role];
+    NSString *hex = FIPaletteCatalog()[theme][role] ?: FIPaletteCatalog()[@"chromium"][role] ?: @"#000000";
     unsigned int rgb = 0;
     [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
     return [NSColor colorWithSRGBRed:((rgb >> 16) & 255)/255.0 green:((rgb >> 8) & 255)/255.0 blue:(rgb & 255)/255.0 alpha:1];

@@ -51,17 +51,18 @@ static inline BOOL FIDesignDark(NSString *theme) {
     return color.redComponent*.2126 + color.greenComponent*.7152 + color.blueComponent*.0722 < .5;
 }
 static inline NSColor *FIDesignAccent(NSString *theme, NSUInteger index) {
+    if (FIPaletteHasRole(theme,@"Accent")) return FIPaletteColor(theme,@"Accent");
     return [NSColor colorWithCalibratedHue:fmod(.60 + index*.137, 1) saturation:.60 brightness:.88 alpha:1];
 }
 static inline NSColor *FIWindowPalette(NSWindow *window, NSString *theme, NSString *role) {
-    if ([theme isEqual:@"chromium"])
-        theme = [[window.effectiveAppearance bestMatchFromAppearancesWithNames:
-            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua] ? @"obsidian" : @"classicLight";
     return FIPaletteColor(theme, role);
 }
 static inline NSColor *FIChromeColor(NSWindow *window) {
     return FIWindowPalette(window, FIDesign(@"finderDesign"), @"Toolbar");
 }
+/// Scale only toolbar images, preserving native control layout and input handling.
+CGFloat FIToolbarIconScale(void);
+void FIApplyToolbarIconScale(NSView *root, CGFloat scale);
 void FIApplyPreferences(void);
 BOOL FIFlag(NSString *key, BOOL fallback);
 BOOL FIIsFolderWindow(NSWindow *window);

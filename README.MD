@@ -31,10 +31,13 @@ Finder handles conflicts, permissions, dialogs, and undo. Changing the clipboard
 ### Appearance
 
 - **18 appearance presets**, including Chromium, Glacier, Pearl, Obsidian, Candy, Mist, Aurora, Twilight, and Spectrum.
+- **Chromium** is a fixed dark, opaque theme with 19 color roles and no Finderium blur, glass or gradients. Incompatible effect controls are disabled while preserving their values for other themes. Native toolbar groups, view-mode controls and search-field bezels retain their AppKit appearance and layout.
 - Independent tab **shape** and **color**: Chromium, Compact, Capsule, Slanted, and Rounded shapes can be combined with a palette.
 - A Finder-wide palette sets window and tab colors; tab colors can then be overridden separately.
+- **Frosted Lavender** includes dedicated colors for inactive tabs, sidebar gradient, selection, alternating rows, text, separators and blue accents. Its previous saved theme identifier is preserved.
 - Optional Liquid Glass blur and a separate **0–100% transparency** control.
 - Optional file-area coloring and toolbar coloring, with adjustable toolbar color intensity.
+- Toolbar icon size from **80–125%**, with adaptive fitting inside native buttons and a **100%** reset. Applies to Finder and Dual Mode toolbars; stopping the service restores native images.
 - An alternative appearance with the earlier gradients, glass, and glow effects. Tab shapes, blur, and transparency remain adjustable in this mode. Newer palettes map to the closest earlier style.
 - Subtle sidebar tinting in the alternative appearance, while preserving native layout and input handling.
 - Thin file-list separators and hover/selection animations, with system accessibility preferences taken into account.
@@ -127,6 +130,9 @@ swift build
 swift run FinderiumCoreTests
 python3 scripts/generate-palettes.py --check
 ./scripts/test-chrome.sh
+FINDERIUM_TEST_TOOLBAR_ICONS_ONLY=1 ./scripts/test-chrome.sh
+FINDERIUM_TEST_FROSTED_LAVENDER_ONLY=1 ./scripts/test-chrome.sh
+FINDERIUM_TEST_CHROMIUM_ONLY=1 ./scripts/test-chrome.sh
 ./scripts/test-dual.sh
 FINDERIUM_TEST_ALTERNATIVE=1 ./scripts/test-dual.sh
 ./scripts/test-cut-paste.sh

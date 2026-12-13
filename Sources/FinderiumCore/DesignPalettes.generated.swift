@@ -12,7 +12,7 @@ public enum FinderiumDesign: String, CaseIterable {
         case .aurora: return "Aurora"
         case .twilight: return "Twilight"
         case .spectrum: return "Spectrum"
-        case .classicLightRU: return "Classic Light"
+        case .classicLightRU: return "Frosted Lavender"
         case .midnightBlue: return "Midnight Blue"
         case .classicLight: return "Classic Light"
         case .colorRibbon: return "Color Ribbon"
@@ -23,4 +23,5 @@ public enum FinderiumDesign: String, CaseIterable {
         case .stackedTabs: return "Stacked Tabs"
         }
     }
+    public var usesFlatAppearance: Bool { [FinderiumDesign.chromium].contains(self) }
 }

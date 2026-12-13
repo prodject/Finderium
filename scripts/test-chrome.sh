@@ -13,4 +13,12 @@ xcrun clang -fobjc-arc -fmodules -Wall -Wextra -Wno-unused-parameter \
     "$ROOT/Tweak/FinderiumChrome.m" \
     -framework Cocoa -framework CoreImage -framework ApplicationServices -framework UniformTypeIdentifiers \
     -o "$TEST_BUILD/chrome-tests"
-"$TEST_BUILD/chrome-tests" "$OUTPUT"
+if [[ "${FINDERIUM_TEST_CHROMIUM_ONLY:-0}" == "1" ]]; then
+    "$TEST_BUILD/chrome-tests" --chromium-only
+elif [[ "${FINDERIUM_TEST_FROSTED_LAVENDER_ONLY:-0}" == "1" ]]; then
+    "$TEST_BUILD/chrome-tests" --palette-only
+elif [[ "${FINDERIUM_TEST_TOOLBAR_ICONS_ONLY:-0}" == "1" ]]; then
+    "$TEST_BUILD/chrome-tests" --toolbar-icons-only
+else
+    "$TEST_BUILD/chrome-tests" "$OUTPUT"
+fi

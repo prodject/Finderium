@@ -23,6 +23,10 @@ public enum Localization {
         return language == .english ? pair.0 : pair.1
     }
     private static let strings: [String: (String, String)] = [
+        "Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes.": ("Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes.", "Chromium использует непрозрачную тёмную палитру без размытия, стекла и градиентов. Настройки эффектов сохраняются для остальных тем."),
+        "Toolbar icon size": ("Toolbar icon size", "Размер значков панели"),
+        "Reset toolbar icon size": ("Reset toolbar icon size", "Сбросить размер значков панели"),
+        "80–125%. Icons automatically fit their buttons. 100% restores the native size.": ("80–125%. Icons automatically fit their buttons. 100% restores the native size.", "80–125%. Значки подстраиваются под доступное место в кнопках. 100% возвращает штатный размер."),
         "Setup instructions": ("Setup instructions", "Инструкция по настройке"),
         "Finderium cannot start yet": ("Finderium cannot start yet", "Finderium пока не может запуститься"),
         "SIP is enabled or its status could not be verified. Disable SIP in macOS Recovery, then restart your Mac.": ("SIP is enabled or its status could not be verified. Disable SIP in macOS Recovery, then restart your Mac.", "SIP включён или его состояние не удалось проверить. Отключите SIP в режиме восстановления macOS и перезагрузите Mac."),

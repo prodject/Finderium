@@ -68,6 +68,16 @@ static void FIRefreshChromeForTest(NSWindow *window) {
 }
 @end
 
+@interface FITestViewModeControl : NSSegmentedControl
+@property NSUInteger styleWrites;
+@end
+@implementation FITestViewModeControl
+- (void)setSegmentStyle:(NSSegmentStyle)style {
+    self.styleWrites++;
+    [super setSegmentStyle:style];
+}
+@end
+
 @interface FITestToolbar : NSObject <NSToolbarDelegate>
 @end
 @implementation FITestToolbar
@@ -87,12 +97,16 @@ static void FIRefreshChromeForTest(NSWindow *window) {
     } else if ([identifier isEqual:@"folder"]) {
         item.view = [NSTextField labelWithString:@"Projects · native toolbar"];
     } else {
-        item.view = [NSSegmentedControl segmentedControlWithLabels:@[@"Icons", @"List", @"Columns"]
-            trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
+        NSArray *names=@[@"square.grid.2x2",@"list.bullet",@"rectangle.split.3x1",@"rectangle.inset.filled"];
+        NSMutableArray<NSImage *> *images=[NSMutableArray array];
+        for (NSString *name in names) [images addObject:[NSImage imageWithSystemSymbolName:name accessibilityDescription:name]];
+        item.view = [FITestViewModeControl segmentedControlWithImages:images
+            trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(selectViewMode:)];
     }
     item.label = identifier;
     return item;
 }
+- (void)selectViewMode:(NSSegmentedControl *)sender { /* Preserve native tracking in the fixture. */ }
 @end
 
 static void Check(BOOL condition, NSString *message) {
@@ -298,11 +312,239 @@ static void Snapshot(NSWindow *window, NSString *name, NSString *output) {
     Check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"Snapshot failed");
 }
 
+static void TestChromiumPalette(void) {
+    NSDictionary *expected=@{@"Tab strip":@"#202124",@"Active tab":@"#35363A",@"Inactive tab":@"#202124",@"Tab hover":@"#2D2E31",
+        @"Toolbar":@"#35363A",@"Sidebar":@"#292A2D",@"Sidebar selection":@"#414247",@"Content":@"#202124",
+        @"Alternating row":@"#292A2D",@"Search field":@"#202124",@"Toolbar button":@"#414247",@"Separator":@"#3C4043",
+        @"Window border":@"#525357",@"Primary text":@"#F1F3F4",@"Secondary text":@"#9AA0A6",@"Inactive text":@"#BDC1C6",
+        @"Disabled text":@"#5F6368",@"Accent":@"#8AB4F8",@"Selection":@"#394B66"};
+    Check([FIPaletteCatalog()[@"chromium"] isEqual:expected] && FIPaletteIsFlat(@"chromium"),@"Chromium colors or effects metadata mismatch");
+    CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES);
+    NSArray *effects=@[@"clearGlassEnabled",@"liquidGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled",@"alternativeAppearanceEnabled"];
+    for (NSString *key in effects) {
+        SetFlag(key,YES);
+        Check(!FIFlag(key,YES),@"Chromium enabled an incompatible effect");
+        id stored=CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key,(__bridge CFStringRef)FIFinderiumPreferencesSuite));
+        Check([stored boolValue],@"Chromium overwrote the effect preference for other themes");
+    }
+    NSAppearance *originalAppAppearance=NSApp.appearance;
+    NSWindow *window=[[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,400)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed=NO;
+    NSAppearance *originalWindowAppearance=window.appearance;
+    AddSidebar(window);
+    FITestToolbar *delegate=[FITestToolbar new];
+    NSToolbar *toolbar=[[NSToolbar alloc] initWithIdentifier:@"FinderiumRegression.Chromium"];
+    toolbar.delegate=delegate;
+    window.toolbar=toolbar;
+    [window.contentView.superview layoutSubtreeIfNeeded];
+    NSTableView *table=(NSTableView *)Find(window.contentView,@"FITestNSTableView");
+    NSTableRowView *selected=[table rowViewAtRow:1 makeIfNecessary:YES];
+    NSTableViewSelectionHighlightStyle nativeStyle=selected.selectionHighlightStyle;
+    NSSearchField *search=nil;
+    for (NSToolbarItem *item in toolbar.items) if ([item isKindOfClass:NSSearchToolbarItem.class]) search=((NSSearchToolbarItem *)item).searchField;
+    Check(search!=nil,@"Chromium test search toolbar item missing");
+    BOOL nativeBezeled=search.isBezeled, nativeBordered=search.isBordered, nativeDraws=search.drawsBackground;
+    NSColor *nativeSearchBackground=search.backgroundColor;
+    FITestViewModeControl *viewModes=nil;
+    NSButton *back=nil;
+    for (NSToolbarItem *item in toolbar.items) {
+        if ([item.view isKindOfClass:FITestViewModeControl.class]) viewModes=(FITestViewModeControl *)item.view;
+        if ([item.itemIdentifier isEqual:@"com.apple.finder.BACK"]) back=(NSButton *)item.view;
+    }
+    Check(viewModes.segmentCount==4 && back!=nil,@"Native four-icon toolbar fixture missing");
+    viewModes.selectedSegment=1; // The disappearing icon is the unselected first segment.
+    NSSegmentStyle nativeSegmentStyle=viewModes.segmentStyle;
+    BOOL nativeBackBorder=back.isBordered;
+    NSImage *nativeFirstImage=[viewModes imageForSegment:0];
+    NSColor *nativeSegmentBezel=viewModes.selectedSegmentBezelColor;
+    for (NSAppearanceName mode in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
+        NSApp.appearance=[NSAppearance appearanceNamed:mode];
+        FIApplyPreferences();
+        Check([[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"Chromium followed system light mode");
+        Check(window.isOpaque && fabs(FIBackgroundOpacity()-1)<.001 && !FITransparentBackground(),@"Chromium was translucent");
+        Check(ColorDifference(table.backgroundColor,FIPaletteColor(@"chromium",@"Content"))<.001,@"Chromium content color mismatch");
+        if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
+            Check(ColorDifference(selected.backgroundColor,FIPaletteColor(@"chromium",@"Selection"))<.001,@"Chromium file selection color mismatch");
+        Check(search.isBezeled==nativeBezeled && search.isBordered==nativeBordered && search.drawsBackground==nativeDraws &&
+            [search.backgroundColor isEqual:nativeSearchBackground],@"Chromium changed managed search properties");
+        Check(viewModes.segmentStyle==nativeSegmentStyle && back.isBordered==nativeBackBorder,@"Chromium changed native toolbar bezels or segment style");
+        Check(viewModes.selectedSegmentBezelColor==nativeSegmentBezel || [viewModes.selectedSegmentBezelColor isEqual:nativeSegmentBezel],@"Chromium overrode native segment validation styling");
+        Check([viewModes imageForSegment:0]==nativeFirstImage,@"Chromium replaced the native first view-mode icon at 100%");
+        Settle();
+        NSUInteger writes=viewModes.styleWrites;
+        NSRect nativeModeFrame=viewModes.frame;
+        NSView *nativeModeParent=viewModes.superview;
+        for (NSInteger refresh=0; refresh<12; refresh++) { FIApplyPreferences(); Settle(); }
+        Check(viewModes.styleWrites==writes,@"Theme refresh repeatedly rebuilt the native view-mode cell");
+        Check(viewModes.selectedSegment==1 && [viewModes imageForSegment:0]==nativeFirstImage,@"First view-mode icon disappeared or the selected mode changed after repeated refresh");
+        Check(NSEqualRects(viewModes.frame,nativeModeFrame) && viewModes.superview==nativeModeParent,@"Theme refresh moved or reparented native view-mode controls");
+        for (NSNumber *scale in @[@80,@100,@125,@100]) {
+            CFPreferencesSetAppValue(CFSTR("toolbarIconScalePercent"),(__bridge CFNumberRef)scale,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            for (NSInteger refresh=0; refresh<4; refresh++) FIApplyPreferences();
+            Check(viewModes.segmentStyle==nativeSegmentStyle,@"Icon size reset the native view-mode style");
+            for (NSInteger index=0; index<4; index++) {
+                NSImage *image=[viewModes imageForSegment:index];
+                Check(image!=nil && image.size.width>0 && image.size.height>0,@"A view-mode icon disappeared during icon resizing");
+            }
+        }
+        Check([viewModes imageForSegment:0]==nativeFirstImage,@"100% reset did not restore the first view-mode icon");
+        Check(Find(window.contentView.superview,@"FinderiumPaletteDecoration")!=nil,@"Chromium window border missing");
+        NSView *tab=[[Strip(window) valueForKey:@"tabs"] firstObject];
+        Check(tab!=nil,@"Chromium tab missing");
+        NSEvent *hover=[NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint modifierFlags:0 timestamp:0
+            windowNumber:window.windowNumber context:nil eventNumber:0 trackingNumber:0 userData:NULL];
+        [tab setValue:@NO forKey:@"selected"]; [tab mouseEntered:hover];
+        CAGradientLayer *fill=[tab valueForKey:@"fillLayer"];
+        Check(ColorDifference([NSColor colorWithCGColor:(__bridge CGColorRef)fill.colors.firstObject],FIPaletteColor(@"chromium",@"Tab hover"))<.001,@"Chromium hover color mismatch");
+        Check(ColorDifference(((NSTextField *)[tab valueForKey:@"label"]).textColor,FIPaletteColor(@"chromium",@"Inactive text"))<.001,@"Chromium inactive tab text color mismatch");
+        [tab mouseExited:hover]; [tab setValue:@YES forKey:@"selected"];
+        Check(ColorDifference([NSColor colorWithCGColor:(__bridge CGColorRef)fill.colors.firstObject],FIPaletteColor(@"chromium",@"Active tab"))<.001,@"Chromium active tab color mismatch");
+    }
+    SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
+    Check(window.appearance==originalWindowAppearance && selected.selectionHighlightStyle==nativeStyle,@"Stop did not restore native appearance and selection");
+    Check(search.isBezeled==nativeBezeled && [search.backgroundColor isEqual:nativeSearchBackground],@"Stop did not restore native search field");
+    Check(Find(window.contentView.superview,@"FinderiumPaletteDecoration")==nil,@"Stop left custom Chromium backgrounds or border behind");
+    [window close]; NSApp.appearance=originalAppAppearance;
+    for (NSString *key in effects) SetFlag(key,NO);
+    NSLog(@"Chromium: palette, four view-mode icons, delayed refresh, native toolbar styles, 80/100/125%% sizes, search and restoration passed");
+}
+
+static void TestFrostedLavenderPalette(void) {
+    NSDictionary *expected = @{@"Tab strip":@"#D6D6EC",@"Active tab":@"#F5F5FA",@"Inactive tab":@"#CED0E7",
+        @"Toolbar":@"#E0E2ED",@"Sidebar":@"#DFE0F2",@"Sidebar bottom":@"#DDD2E9",@"Selection":@"#C4C5D6",
+        @"Content":@"#FCFCFD",@"Alternating row":@"#EFF0F3",@"Separator":@"#D8D9E2",@"Primary text":@"#17171C",
+        @"Secondary text":@"#62636E",@"Accent":@"#007AFF"};
+    Check([FIPaletteCatalog()[@"classicLightRU"] isEqual:expected], @"Frosted Lavender colors differ from the requested palette");
+    SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES);
+    SetFlag(@"clearGlassEnabled",NO); SetFlag(@"liquidGlassEnabled",NO); SetFlag(@"contentTintEnabled",NO);
+    NSWindow *window = [[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,400)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    AddSidebar(window);
+    [window.contentView.superview layoutSubtreeIfNeeded];
+    NSTableView *table = (NSTableView *)Find(window.contentView,@"FITestNSTableView");
+    Check(table != nil,@"Palette test file table missing");
+    NSTableRowView *selected = [table rowViewAtRow:1 makeIfNecessary:YES];
+    NSTableRowView *alternate = [table rowViewAtRow:5 makeIfNecessary:YES];
+    NSTableViewSelectionHighlightStyle nativeStyle = selected.selectionHighlightStyle;
+    NSTextField *primary = [NSTextField labelWithString:@"File name"];
+    NSTextField *secondary = [NSTextField labelWithString:@"File metadata"];
+    primary.textColor = NSColor.labelColor; secondary.textColor = NSColor.secondaryLabelColor;
+    [window.contentView addSubview:primary]; [window.contentView addSubview:secondary];
+    for (NSNumber *legacy in @[@NO,@YES]) {
+        SetFlag(@"alternativeAppearanceEnabled",legacy.boolValue);
+        CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("classicLightRU"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("classicLightRU"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        FIApplyPreferences();
+        Check([table.selectedRowIndexes containsIndex:1],@"Palette changed the native selection");
+        if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+            Check(selected.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone,@"Custom selection was not applied");
+            Check(ColorDifference(selected.backgroundColor,FIPaletteColor(@"classicLightRU",@"Selection"))<.001,@"Selection color mismatch");
+            Check(ColorDifference(primary.textColor,FIPaletteColor(@"classicLightRU",@"Primary text"))<.001,@"Primary text color mismatch");
+            Check(ColorDifference(secondary.textColor,FIPaletteColor(@"classicLightRU",@"Secondary text"))<.001,@"Secondary text color mismatch");
+        }
+        Check(ColorDifference(alternate.backgroundColor,FIPaletteColor(@"classicLightRU",@"Alternating row"))<.001,@"Alternating row color mismatch");
+        CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("pearl"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        FIApplyPreferences();
+        Check(selected.selectionHighlightStyle == nativeStyle,@"Theme switch did not restore native selection rendering");
+        Check([primary.textColor isEqual:NSColor.labelColor] && [secondary.textColor isEqual:NSColor.secondaryLabelColor],@"Theme switch did not restore native text colors");
+    }
+    SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
+    [window close];
+    NSLog(@"Frosted Lavender: all 13 colors, both renderers, rows, text, selection and native restoration passed");
+}
+
+static void TestToolbarIconSizing(void) {
+    SetFlag(@"serviceEnabled", YES);
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0,0,420,40)];
+    NSImage *original = [[NSImage imageWithSystemSymbolName:@"square.grid.2x2" accessibilityDescription:@"Views"] copy];
+    original.size = NSMakeSize(16,16);
+    NSButton *button = [NSButton buttonWithImage:original target:nil action:@selector(copy:)];
+    button.frame = NSMakeRect(0,0,32,28);
+    button.imageScaling = NSImageScaleProportionallyDown;
+    [root addSubview:button];
+    NSRect frame = button.frame;
+    SEL action = button.action;
+    NSRect nativeImageRect = [button.cell imageRectForBounds:button.bounds];
+    FIApplyToolbarIconScale(root, 1.25);
+    Check(button.image.size.width > 16 && button.image.size.width <= 24, @"Toolbar image did not grow within its cell");
+    Check(NSWidth([button.cell imageRectForBounds:button.bounds]) > NSWidth(nativeImageRect), @"Native button drawing geometry did not grow");
+    Check(NSEqualSizes(original.size,NSMakeSize(16,16)), @"Shared original image was mutated");
+    NSSize enlarged = button.image.size;
+    for (NSInteger i=0; i<10; i++) FIApplyToolbarIconScale(root,1.25);
+    Check(NSEqualSizes(button.image.size,enlarged), @"Repeated layout accumulated icon scaling");
+    FIApplyToolbarIconScale(root,.8);
+    Check(button.image.size.width < 16, @"Toolbar image did not shrink");
+    button.frame = NSMakeRect(0,0,18,18);
+    FIApplyToolbarIconScale(root,1.25);
+    Check(button.image.size.width <= 10 && button.image.size.height <= 12, @"Narrow button icon overflowed");
+    NSRect narrowImageRect = [button.cell imageRectForBounds:button.bounds];
+    Check(NSWidth(narrowImageRect) <= NSWidth(button.bounds) && NSHeight(narrowImageRect) <= NSHeight(button.bounds), @"Narrow native symbol drawing overflowed its button");
+    button.frame = frame;
+    FIApplyToolbarIconScale(root,10);
+    Check(NSEqualSizes(button.image.size,enlarged), @"Invalid scale bypassed bounds or resize lost the original size");
+    FIApplyToolbarIconScale(root,1);
+    Check(button.image == original, @"100% did not restore the native image");
+    Check(NSEqualRects(frame,button.frame) && button.action == action, @"Sizing changed native geometry or command");
+
+    NSSegmentedControl *segments = [NSSegmentedControl segmentedControlWithImages:@[original,original]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:@selector(copy:)];
+    segments.frame = NSMakeRect(40,0,80,28);
+    [segments setWidth:40 forSegment:0]; [segments setWidth:40 forSegment:1];
+    segments.selectedSegment = 1;
+    [root addSubview:segments];
+    FIApplyToolbarIconScale(root,1.25);
+    Check([segments imageForSegment:0].size.width > 16, @"Segmented toolbar images did not grow");
+    Check(segments.selectedSegment == 1 && [segments widthForSegment:0] == 40, @"Sizing changed view mode or segment geometry");
+    [segments setWidth:20 forSegment:0];
+    FIApplyToolbarIconScale(root,1.25);
+    Check([segments imageForSegment:0].size.width <= 8, @"Narrow segment image overflowed");
+    FIApplyToolbarIconScale(root,1);
+    Check([segments imageForSegment:0] == original && [segments imageForSegment:1] == original, @"Segment reset lost the original images");
+
+    NSImage *replacement = [[NSImage imageWithSystemSymbolName:@"list.bullet" accessibilityDescription:@"List"] copy];
+    replacement.size = NSMakeSize(16,16);
+    FIApplyToolbarIconScale(root,1.25);
+    button.image = replacement;
+    FIApplyToolbarIconScale(root,1.25);
+    FIApplyToolbarIconScale(root,1);
+    Check(button.image == replacement, @"Reset reverted Finder's newer icon");
+
+    for (NSNumber *input in @[@100000,@-10,@100]) {
+        CFPreferencesSetAppValue(CFSTR("toolbarIconScalePercent"), (__bridge CFNumberRef)input,
+            (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CGFloat expected = input.doubleValue > 125 ? 1.25 : input.doubleValue < 80 ? .8 : 1;
+        Check(fabs(FIToolbarIconScale()-expected)<.001, @"Stored icon scale was not bounded");
+    }
+    FIApplyToolbarIconScale(root,1.25);
+    SetFlag(@"serviceEnabled",NO);
+    FIApplyPreferences();
+    Check(button.image == replacement && [segments imageForSegment:0] == original, @"Stopping service did not restore toolbar icons");
+    CFPreferencesSetAppValue(CFSTR("toolbarIconScalePercent"),NULL,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    SetFlag(@"serviceEnabled",YES);
+    NSLog(@"Toolbar icon sizing: native rendering geometry, bounded scale, narrow controls, reset, dynamic images and stop passed");
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app finishLaunching];
+        if (argc > 1 && [@(argv[1]) isEqualToString:@"--chromium-only"]) {
+            @try { TestChromiumPalette(); return 0; }
+            @catch (NSException *exception) { NSLog(@"Chromium test failed: %@",exception.reason); return 1; }
+        }
+        if (argc > 1 && [@(argv[1]) isEqualToString:@"--palette-only"]) {
+            @try { TestFrostedLavenderPalette(); return 0; }
+            @catch (NSException *exception) { NSLog(@"Palette test failed: %@",exception.reason); return 1; }
+        }
+        if (argc > 1 && [@(argv[1]) isEqualToString:@"--toolbar-icons-only"]) {
+            @try { TestToolbarIconSizing(); return 0; }
+            @catch (NSException *exception) { NSLog(@"Toolbar icon test failed: %@",exception.reason); return 1; }
+        }
         NSString *output = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NSToolbar Configuration FinderiumRegression.SharedBrowser"];
@@ -316,6 +558,8 @@ int main(int argc, const char *argv[]) {
         SetFlag(@"clearGlassEnabled",NO);
         SetFlag(@"liquidGlassEnabled",NO);
         SetFlag(@"contentTintEnabled",NO);
+        CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
         NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
         FITestToolbar *delegate = [FITestToolbar new];
         @try {
@@ -370,13 +614,12 @@ int main(int argc, const char *argv[]) {
                 Snapshot(host,tinted,output);
                 NSColor *toolbar=SampleBackground(host,[output stringByAppendingPathComponent:tinted],NSMakePoint(500,320));
                 CGFloat luminance=toolbar.redComponent*.2126+toolbar.greenComponent*.7152+toolbar.blueComponent*.0722;
-                BOOL dark=[theme isEqual:NSAppearanceNameDarkAqua];
-                Check(dark ? luminance<.4 : luminance>.6,@"Chromium toolbar tint uses a palette from the opposite appearance");
+                Check(luminance<.4,@"Chromium toolbar must remain dark in both system appearances");
                 NSView *activeTab=[[Strip(host) valueForKey:@"tabs"] firstObject];
                 CAGradientLayer *activeFill=[activeTab valueForKey:@"fillLayer"];
                 NSColor *activeBottom=[[NSColor colorWithCGColor:(__bridge CGColorRef)activeFill.colors.lastObject] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
                 CGFloat bottomLight=activeBottom.redComponent*.2126+activeBottom.greenComponent*.7152+activeBottom.blueComponent*.0722;
-                Check(dark ? bottomLight<.4 : bottomLight>.6,@"Chromium active tab uses a palette from the opposite appearance");
+                Check(bottomLight<.4,@"Chromium active tab must remain dark in both system appearances");
                 SetFlag(@"toolbarTintEnabled",NO); FIApplyPreferences(); Settle();
             }
             // Check the paint boundary before the lengthy palette/snapshot scenarios.
@@ -405,6 +648,7 @@ int main(int argc, const char *argv[]) {
             SetFlag(@"alternativeAppearanceEnabled",NO);
             CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
             FIApplyPreferences(); Settle();
+            SetFlag(@"serviceEnabled",NO); FIApplyPreferences(); Settle();
             NSAppearance *originalAppearance = host.appearance;
             BOOL originalOpaque = host.opaque;
             NSColor *originalWindowBackground = host.backgroundColor;
@@ -415,6 +659,7 @@ int main(int argc, const char *argv[]) {
             NSTableRowView *originalRow = [fileTable rowViewAtRow:0 makeIfNecessary:YES];
             NSColor *originalRowBackground = originalRow.backgroundColor;
             NSScrollView *fileScroll = fileTable.enclosingScrollView;
+            SetFlag(@"serviceEnabled",YES);
             NSMutableDictionary<NSString *, NSColor *> *sidebarColors = [NSMutableDictionary dictionary];
             NSMutableDictionary<NSString *, NSColor *> *headerColors = [NSMutableDictionary dictionary];
             CFPreferencesSetAppValue(CFSTR("tabShape"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
@@ -513,9 +758,10 @@ int main(int argc, const char *argv[]) {
                 SetFlag(@"liquidGlassEnabled",glass.boolValue);
                 SetFlag(@"contentTintEnabled",tint.boolValue);
                 FIApplyPreferences(); Settle();
-                BOOL transparent=glass.boolValue && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
-                BOOL decorated=transparent || tint.boolValue;
-                Check(host.opaque==(transparent ? NO : originalOpaque),@"Liquid Glass did not update window opacity");
+                BOOL flat=FIPaletteIsFlat(design);
+                BOOL transparent=!flat && glass.boolValue && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+                BOOL decorated=transparent || (!flat && tint.boolValue);
+                Check(host.opaque==(flat ? YES : transparent ? NO : originalOpaque),@"Liquid Glass did not update window opacity");
                 Check(fileScroll.drawsBackground==!decorated,[NSString stringWithFormat:@"File scroll obscures background %@ tint=%@ glass=%@ draws=%d",design,tint,glass,fileScroll.drawsBackground]);
                 Check(fileTable.backgroundColor.alphaComponent==(decorated ? 0 : 1),@"File table obscures the optional background");
                 Check([fileTable.selectedRowIndexes isEqual:originalSelection],@"Background switch changed selection");
@@ -623,6 +869,7 @@ int main(int argc, const char *argv[]) {
             NSRect alternativeFrame=host.frame;
             NSView *alternativeContentRoot=host.contentView;
             for (NSString *design in @[@"chromium",@"glacier",@"pearl",@"obsidian",@"candy",@"mist",@"aurora",@"twilight",@"spectrum"]) {
+                if (FIPaletteIsFlat(design)) continue; // Flat themes deliberately bypass the historical renderer.
                 for (NSString *key in @[@"finderDesign",@"tabDesign"])
                     CFPreferencesSetAppValue((__bridge CFStringRef)key,(__bridge CFStringRef)design,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
                 SetFlag(@"alternativeAppearanceEnabled",YES);

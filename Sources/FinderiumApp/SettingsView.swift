@@ -68,6 +68,9 @@ final class SettingsViewController: NSViewController {
     private let uninstallButton = NSButton()
     private var designs: [String: NSPopUpButton] = [:]
     private var shapePopup: NSPopUpButton?
+    private let flatAppearanceNote = NSTextField(wrappingLabelWithString: L("Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes."))
+    private var toolbarIconSlider: NSSlider?
+    private var toolbarIconLabel: NSTextField?
     private var toolbarTintRow: NSStackView?
     private var toolbarTintSlider: NSSlider?
     private var toolbarTintLabel: NSTextField?
@@ -220,6 +223,10 @@ final class SettingsViewController: NSViewController {
         tabs.addArrangedSubview(paletteNote)
         paletteNote.widthAnchor.constraint(equalTo: tabs.widthAnchor).isActive = true
         addSeparator(to: tabs)
+        flatAppearanceNote.font = .systemFont(ofSize: 11)
+        flatAppearanceNote.textColor = .secondaryLabelColor
+        tabs.addArrangedSubview(flatAppearanceNote)
+        flatAppearanceNote.widthAnchor.constraint(equalTo: tabs.widthAnchor).isActive = true
         addToggle("Liquid Glass", detail: L("Размытие под областью файлов. Прозрачность настраивается отдельно."), key: FinderiumDefaults.liquidGlass, to: tabs)
         addSeparator(to: tabs)
         addToggle(L("Прозрачный фон"), detail: L("Включает прозрачность области файлов независимо от Liquid Glass."), key: FinderiumDefaults.clearGlass, to: tabs)
@@ -227,6 +234,8 @@ final class SettingsViewController: NSViewController {
         addSeparator(to: tabs)
         addToggle(L("Окрашивать панель инструментов"), detail: L("Цветной градиент выбранной темы в обычном режиме."), key: FinderiumDefaults.toolbarTint, to: tabs)
         addToolbarTintIntensity(to: tabs)
+        addSeparator(to: tabs)
+        addToolbarIconSize(to: tabs)
         addSeparator(to: tabs)
         addToggle(L("Окрашивать область файлов"), detail: L("Мягкий цветной градиент выбранной темы. Работает и без прозрачности."), key: FinderiumDefaults.contentTint, to: tabs)
         addSeparator(to: tabs)
@@ -450,6 +459,40 @@ final class SettingsViewController: NSViewController {
         FinderiumDefaults.setTransparency(Int(sender.doubleValue.rounded()))
         refresh()
     }
+    private func addToolbarIconSize(to stack: NSStackView) {
+        let slider = NSSlider(value: Double(FinderiumDefaults.toolbarIconScale), minValue: 80, maxValue: 125,
+            target: self, action: #selector(toolbarIconSizeChanged(_:)))
+        slider.isContinuous = false
+        slider.numberOfTickMarks = 10
+        slider.allowsTickMarkValuesOnly = true
+        slider.setAccessibilityLabel(L("Toolbar icon size"))
+        slider.widthAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
+        let value = label("", size: 12, secondary: true)
+        value.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let reset = NSButton(title: "100%", target: self, action: #selector(resetToolbarIconSize))
+        reset.bezelStyle = .glass
+        reset.setAccessibilityLabel(L("Reset toolbar icon size"))
+        let row = NSStackView(views: [label(L("Toolbar icon size"), size: 12), slider, value, reset])
+        row.spacing = 12
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let note = NSTextField(wrappingLabelWithString: L("80–125%. Icons automatically fit their buttons. 100% restores the native size."))
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(note)
+        note.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        toolbarIconSlider = slider
+        toolbarIconLabel = value
+    }
+    @objc private func toolbarIconSizeChanged(_ sender: NSSlider) {
+        FinderiumDefaults.setToolbarIconScale(Int(sender.doubleValue.rounded()))
+        refresh()
+    }
+    @objc private func resetToolbarIconSize() {
+        FinderiumDefaults.setToolbarIconScale(100)
+        refresh()
+    }
     private func addToolbarTintIntensity(to stack: NSStackView) {
         let slider = NSSlider(value: Double(FinderiumDefaults.toolbarTintIntensity), minValue: 0, maxValue: 100,
             target: self, action: #selector(toolbarTintChanged(_:)))
@@ -490,6 +533,8 @@ final class SettingsViewController: NSViewController {
         refresh()
     }
     private func refresh() {
+        toolbarIconSlider?.integerValue = FinderiumDefaults.toolbarIconScale
+        toolbarIconLabel?.stringValue = "\(FinderiumDefaults.toolbarIconScale)%"
         loginSwitch.state = LoginItem.enabled || LoginItem.needsApproval ? .on : .off
         loginApprovalButton.isHidden = !LoginItem.needsApproval
         automaticUpdates.state = AppUpdater.shared.automatic ? .on : .off
@@ -497,10 +542,13 @@ final class SettingsViewController: NSViewController {
         languagePopup.isEnabled = !installing
         extensionVersionLabel.stringValue = "\(L("Extension version")): \(Installer.installedExtensionVersion)" + (Installer.extensionNeedsUpdate ? " · " + L("Update required") : "")
         updateLabel.stringValue = L(AppUpdater.shared.message) + (AppUpdater.shared.detail.isEmpty ? "" : " · " + AppUpdater.shared.detail)
-        let alternative = FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
+        let flat = FinderiumDefaults.design(for: FinderiumDefaults.finderDesign).usesFlatAppearance
+        let alternative = !flat && FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
+        flatAppearanceNote.isHidden = !flat
+        switches[FinderiumDefaults.alternativeAppearance]?.isEnabled = !flat
         shapePopup?.isEnabled = true
         switches[FinderiumDefaults.toolbarTint]?.isEnabled = !alternative
-        toolbarTintRow?.isHidden = alternative || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
+        toolbarTintRow?.isHidden = flat || alternative || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
         toolbarTintSlider?.integerValue = FinderiumDefaults.toolbarTintIntensity
         toolbarTintLabel?.stringValue = "\(FinderiumDefaults.toolbarTintIntensity)%"
         transparencySlider?.isEnabled = true
@@ -510,7 +558,7 @@ final class SettingsViewController: NSViewController {
             switches[key]?.isEnabled = !alternative
         }
         shapePopup?.selectItem(at: FinderiumTabShape.allCases.firstIndex(of: FinderiumDefaults.shape) ?? 0)
-        transparencyRow?.isHidden = !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
+        transparencyRow?.isHidden = flat || !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
         transparencySlider?.integerValue = FinderiumDefaults.transparency
         transparencyLabel?.stringValue = "\(FinderiumDefaults.transparency)%"
         for (key, popup) in designs {
@@ -529,6 +577,14 @@ final class SettingsViewController: NSViewController {
         installButton.isEnabled = !installing && !AppUpdater.shared.busy
         uninstallButton.isEnabled = Installer.isInstalled && !installing && !AppUpdater.shared.busy
         for (key, toggle) in switches { toggle.state = FinderiumDefaults.flag(key) ? .on : .off }
+        if flat {
+            for key in [FinderiumDefaults.alternativeAppearance, FinderiumDefaults.liquidGlass, FinderiumDefaults.clearGlass,
+                        FinderiumDefaults.toolbarTint, FinderiumDefaults.contentTint] {
+                switches[key]?.state = .off
+                switches[key]?.isEnabled = false
+            }
+            transparencySlider?.isEnabled = false
+        }
         switches[FinderiumDefaults.compactTabs]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.hideNativeTabBar]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.dualMode]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)

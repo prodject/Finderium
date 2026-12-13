@@ -1,14 +1,54 @@
 [
   {
+    "id": "chromium",
+    "name": "Chromium",
+    "appearance": "dark",
+    "colors": {
+      "Tab strip": "#202124",
+      "Active tab": "#35363A",
+      "Inactive tab": "#202124",
+      "Tab hover": "#2D2E31",
+      "Toolbar": "#35363A",
+      "Sidebar": "#292A2D",
+      "Sidebar selection": "#414247",
+      "Content": "#202124",
+      "Alternating row": "#292A2D",
+      "Search field": "#202124",
+      "Toolbar button": "#414247",
+      "Separator": "#3C4043",
+      "Window border": "#525357",
+      "Primary text": "#F1F3F4",
+      "Secondary text": "#9AA0A6",
+      "Inactive text": "#BDC1C6",
+      "Disabled text": "#5F6368",
+      "Accent": "#8AB4F8",
+      "Selection": "#394B66"
+    },
+    "effects": {
+      "opacity": 1.0,
+      "blurRadius": 0,
+      "gradientEnabled": false,
+      "glassEnabled": false
+    }
+  },
+  {
     "id": "classicLightRU",
-    "name": "Classic Light",
+    "name": "Frosted Lavender",
     "source": "русское_окно_finder_с_файлами_и_папками.png",
     "colors": {
       "Tab strip": "#D6D6EC",
       "Active tab": "#F5F5FA",
+      "Inactive tab": "#CED0E7",
       "Toolbar": "#E0E2ED",
       "Sidebar": "#DFE0F2",
-      "Content": "#FCFCFD"
+      "Sidebar bottom": "#DDD2E9",
+      "Selection": "#C4C5D6",
+      "Content": "#FCFCFD",
+      "Alternating row": "#EFF0F3",
+      "Separator": "#D8D9E2",
+      "Primary text": "#17171C",
+      "Secondary text": "#62636E",
+      "Accent": "#007AFF"
     }
   },
   {

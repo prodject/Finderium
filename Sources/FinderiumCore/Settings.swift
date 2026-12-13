@@ -30,6 +30,7 @@ public enum FinderiumDefaults {
     public static let clearGlass = "clearGlassEnabled"
     public static let toolbarTint = "toolbarTintEnabled"
     public static let toolbarTintPercent = "toolbarTintPercent"
+    public static let toolbarIconScalePercent = "toolbarIconScalePercent"
     public static let contentTint = "contentTintEnabled"
     public static let tabColors = "tabColorsEnabled"
     public static let tabShape = "tabShape"
@@ -58,6 +59,15 @@ public enum FinderiumDefaults {
     public static var transparency: Int {
         let value = defaults().object(forKey: transparencyPercent) as? NSNumber
         return min(100, max(0, value?.intValue ?? 60))
+    }
+    public static var toolbarIconScale: Int {
+        let value = defaults().object(forKey: toolbarIconScalePercent) as? NSNumber
+        let percent = value?.doubleValue ?? 100
+        guard percent.isFinite else { return 100 }
+        return Int(min(125, max(80, percent)).rounded())
+    }
+    public static func setToolbarIconScale(_ percent: Int) {
+        setValue(min(125, max(80, percent)), for: toolbarIconScalePercent)
     }
     public static var toolbarTintIntensity: Int {
         let value = defaults().object(forKey: toolbarTintPercent) as? NSNumber
@@ -108,6 +118,7 @@ public enum FinderiumDefaults {
             transparencyPercent: 60,
             toolbarTint: false,
             toolbarTintPercent: 60,
+            toolbarIconScalePercent: 100,
             contentTint: false,
             tabColors: false,
             service: true,
