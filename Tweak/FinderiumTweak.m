@@ -985,6 +985,10 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
         chrome.toolbarSpace.view=[[FinderiumToolbarSpace alloc] initWithFrame:NSMakeRect(0,0,NSWidth(window.frame),extra)];
         [window insertTitlebarAccessoryViewController:chrome.toolbarSpace atIndex:0];
     }
+    // This transparent accessory only reserves layout space. AppKit's soft
+    // scroll edge would add a dark scrim over the full-height sidebar.
+    if (@available(macOS 26.1, *))
+        chrome.toolbarSpace.preferredScrollEdgeEffectStyle=NSScrollEdgeEffectStyle.hardStyle;
     metricsChanged |= fabs(NSHeight(chrome.toolbarSpace.view.frame)-extra)>.1;
     [chrome.toolbarSpace.view setFrameSize:NSMakeSize(NSWidth(window.frame),extra)];
     chrome.toolbarSpace.fullScreenMinHeight=extra;
