@@ -8,15 +8,17 @@
 static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, SEL action) {
     NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tooltip];
     NSImageSymbolConfiguration *config =
-        [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
+        [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightRegular];
     NSImage *small = [image imageWithSymbolConfiguration:config];
     NSButton *button = [NSButton buttonWithImage:small ?: image target:target action:action];
     button.bordered = NO;
     button.imageScaling = NSImageScaleProportionallyDown;
     button.contentTintColor = NSColor.secondaryLabelColor;
     button.toolTip = tooltip;
-    [button.widthAnchor constraintEqualToConstant:26].active = YES;
-    [button.heightAnchor constraintEqualToConstant:26].active = YES;
+    NSLayoutConstraint *width=[button.widthAnchor constraintEqualToConstant:32];
+    width.identifier=@"FinderiumChromeButtonWidth";
+    width.active=YES;
+    [button.heightAnchor constraintEqualToConstant:32].active = YES;
     return button;
 }
 
@@ -50,7 +52,7 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
         [self addSubview:_leftGroup];
 
         _titleLabel = [NSTextField labelWithString:@""];
-        _titleLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        _titleLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
         _titleLabel.maximumNumberOfLines = 1;
         _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -84,6 +86,10 @@ static NSButton *FIChromeButton(NSString *symbol, NSString *tooltip, id target, 
 }
 
 - (void)layout {
+    CGFloat width=MIN(32,MAX(24,(NSWidth(self.bounds)-80)/7));
+    NSArray *buttons=[self.leftGroup.arrangedSubviews arrayByAddingObjectsFromArray:self.rightGroup.arrangedSubviews];
+    for (NSView *button in buttons) for (NSLayoutConstraint *constraint in button.constraints)
+        if ([constraint.identifier isEqual:@"FinderiumChromeButtonWidth"] && fabs(constraint.constant-width)>.1) constraint.constant=width;
     [super layout];
     FIApplyToolbarIconScale(self, FIToolbarIconScale());
 }

@@ -104,7 +104,7 @@ static void Settle(void) {
 }
 static NSView *FindJoinedTab(NSView *view) {
     if ([NSStringFromClass(view.class) isEqualToString:@"FinderiumTabView"] &&
-        [[view accessibilityLabel] isEqualToString:@"A и B"]) return view;
+        [[view accessibilityLabel] isEqualToString:[@[@"A",@"B"] componentsJoinedByString:FIText(@" and ",@" и ")]]) return view;
     for (NSView *child in view.subviews) {
         NSView *found = FindJoinedTab(child);
         if (found) return found;
@@ -160,6 +160,22 @@ static void Geometry(NSWindow *host, NSView *left, NSView *right) {
     Check(fabs(NSWidth(rect) - NSWidth(host.contentLayoutRect)) <= 1, @"Pair does not fill the content area");
     for (NSView *view in @[left, right]) {
         NSView *body = view.superview;
+        NSView *bar=nil;
+        for (NSView *child in body.superview.subviews)
+            if ([child isKindOfClass:FinderiumChromeBar.class]) { bar=child; break; }
+        Check(bar!=nil,@"Pane toolbar missing");
+        NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithArray:bar.subviews];
+        NSUInteger buttons=0;
+        while (controls.count) {
+            NSView *control=controls.lastObject; [controls removeLastObject];
+            if ([control isKindOfClass:NSButton.class]) {
+                NSRect button=[control convertRect:control.bounds toView:bar];
+                Check(NSContainsRect(NSInsetRect(bar.bounds,-.5,-.5),button),@"Pane toolbar button overflows its row");
+                Check(NSWidth(button)>=24 && NSHeight(button)>=32,@"Pane toolbar uses undersized hit targets");
+                buttons++;
+            } else [controls addObjectsFromArray:control.subviews];
+        }
+        Check(buttons==7,@"Pane toolbar lost a navigation or view-mode button");
         Check(NSContainsRect(NSInsetRect(body.bounds, -1, -1), view.frame), [NSString stringWithFormat:@"Browser exceeds its pane: %@ / %@",NSStringFromRect(view.frame),NSStringFromRect(body.bounds)]);
         Check(fabs(NSWidth(body.bounds) - NSWidth(view.bounds)) < 1, @"Browser retains its old full window width");
         Check(view.window == host, @"Both browsers must belong to the same visible window");

@@ -28,5 +28,5 @@ xcuserdata/
 !.env.template
 
 # Local planning and release notes
-/TASK.MD
-/RELEASE.MD
+TASK.MD
+RELEASE.MD

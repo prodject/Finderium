@@ -63,7 +63,7 @@ static void FIRestoreAllToolbarIcons(void) {
     for (NSControl *control in FIToolbarIconControls().allObjects) FIRestoreToolbarControlImages(control);
     [FIToolbarIconControls() removeAllObjects];
 }
-static void FIScaleToolbarSlot(NSControl *control, NSInteger slot, CGFloat scale, NSSize available) {
+static void FIScaleToolbarSlot(NSControl *control, NSInteger slot, CGFloat scale, NSSize available, CGFloat minimumGlyphSize) {
     NSImage *current = FIImageForToolbarSlot(control, slot);
     NSMutableDictionary<NSNumber *, FinderiumToolbarImageState *> *states = objc_getAssociatedObject(control, FIToolbarImagesKey);
     if (!current) { [states removeObjectForKey:@(slot)]; return; }
@@ -83,7 +83,8 @@ static void FIScaleToolbarSlot(NSControl *control, NSInteger slot, CGFloat scale
         available.width <= 0 || available.height <= 0) return;
     // Bound the glyph within the existing native cell; never resize controls,
     // constraints, toolbar items, search fields or the toolbar itself.
-    CGFloat factor = MIN(scale, MIN(available.width / base.width, available.height / base.height));
+    CGFloat baseline = minimumGlyphSize > 0 ? minimumGlyphSize / MAX(base.width, base.height) : 1;
+    CGFloat factor = MIN(scale * baseline, MIN(available.width / base.width, available.height / base.height));
     factor = MIN(factor, 28 / MAX(base.width, base.height));
     NSSize size = NSMakeSize(base.width * factor, base.height * factor);
     if (current == state.applied && NSEqualSizes(size, state.appliedSize)) return;
@@ -97,7 +98,7 @@ static void FIScaleToolbarSlot(NSControl *control, NSInteger slot, CGFloat scale
     FISetToolbarSlotImage(control, slot, image);
     control.needsDisplay = YES;
 }
-void FIApplyToolbarIconScale(NSView *root, CGFloat scale) {
+static void FIApplyToolbarIconSizing(NSView *root, CGFloat scale, CGFloat minimumGlyphSize) {
     if (!root || !isfinite(scale)) return;
     scale = MIN(1.25, MAX(.8, scale));
     NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:root];
@@ -106,13 +107,13 @@ void FIApplyToolbarIconScale(NSView *root, CGFloat scale) {
         [views removeLastObject];
         if ([view isKindOfClass:NSButton.class] || [view isKindOfClass:NSSegmentedControl.class]) {
             NSControl *control = (NSControl *)view;
-            if (fabs(scale - 1) < .001) FIRestoreToolbarControlImages(control);
+            if (minimumGlyphSize == 0 && fabs(scale - 1) < .001) FIRestoreToolbarControlImages(control);
             else if ([control isKindOfClass:NSButton.class]) {
                 NSButton *button = (NSButton *)control;
                 if (button.imagePosition != NSImageOnly && button.title.length) { FIRestoreToolbarControlImages(button); continue; }
                 NSSize available = NSMakeSize(MAX(0, NSWidth(button.bounds) - 8), MAX(0, NSHeight(button.bounds) - 6));
-                FIScaleToolbarSlot(button, 0, scale, available);
-                FIScaleToolbarSlot(button, 1, scale, available);
+                FIScaleToolbarSlot(button, 0, scale, available, minimumGlyphSize);
+                FIScaleToolbarSlot(button, 1, scale, available, minimumGlyphSize);
             } else {
                 NSSegmentedControl *segments = (NSSegmentedControl *)control;
                 for (NSInteger index = 0; index < segments.segmentCount; index++) {
@@ -128,7 +129,7 @@ void FIApplyToolbarIconScale(NSView *root, CGFloat scale) {
                     if (width <= 0 && segments.segmentCount > 0) width = NSWidth(segments.bounds) / segments.segmentCount;
                     CGFloat menu = [segments menuForSegment:index] ? 10 : 0;
                     NSSize available = NSMakeSize(MAX(0, width - 12 - menu), MAX(0, NSHeight(segments.bounds) - 6));
-                    FIScaleToolbarSlot(segments, index, scale, available);
+                    FIScaleToolbarSlot(segments, index, scale, available, minimumGlyphSize);
                 }
             }
             // Native controls own their internal drawing views. Do not visit those.
@@ -138,17 +139,21 @@ void FIApplyToolbarIconScale(NSView *root, CGFloat scale) {
         [views addObjectsFromArray:view.subviews];
     }
 }
+void FIApplyToolbarIconScale(NSView *root, CGFloat scale) {
+    FIApplyToolbarIconSizing(root, scale, 0);
+}
 static void FIApplyNativeToolbarIconScale(NSWindow *window) {
     if (!window.toolbar || !window.contentView.superview) return;
     CGFloat scale = FIToolbarIconScale();
-    if (fabs(scale - 1) < .001 && FIToolbarIconControls().count == 0) return;
+    BOOL customToolbar=FIFlag(@"tabsEnabled", YES);
+    if (!customToolbar && fabs(scale - 1) < .001 && FIToolbarIconControls().count == 0) return;
     NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView.superview];
     while (views.count) {
         NSView *view = views.lastObject;
         [views removeLastObject];
         if (view == window.contentView) continue;
         if ([NSStringFromClass(view.class) containsString:@"NSToolbarView"]) {
-            FIApplyToolbarIconScale(view, scale);
+            FIApplyToolbarIconSizing(view, scale, customToolbar ? 18 : 0);
             // Only the toolbar, never the tab strip, sidebar or file contents.
             continue;
         }
@@ -742,17 +747,26 @@ static void FIApplyWindowDesign(NSWindow *window) {
 }
 @end
 
+@interface FinderiumFolderTitle : NSTextField
+@end
+@implementation FinderiumFolderTitle
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
 /// Keep the original window configuration so disabling tabs restores Finder.
 @interface FinderiumWindowChrome : NSObject
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) NSTitlebarAccessoryViewController *accessory;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
+@property (nonatomic, strong) FinderiumFolderTitle *folderTitle;
+@property (nonatomic, weak) NSView *insetToolbar;
+@property (nonatomic) NSPoint originalToolbarOrigin;
+@property (nonatomic) NSPoint insetToolbarOrigin;
 @property (nonatomic) NSWindowToolbarStyle originalToolbarStyle;
 @property (nonatomic) NSWindowTitleVisibility originalTitleVisibility;
 @property (nonatomic) NSTitlebarSeparatorStyle originalSeparatorStyle;
 @property (nonatomic, strong) NSMapTable<NSSplitViewItem *, NSNumber *> *sidebarLayouts;
-@property (nonatomic, strong) NSMapTable<NSButton *, NSNumber *> *windowButtonX;
 @property (nonatomic) BOOL attached;
 @property (nonatomic) BOOL updating;
 @property (nonatomic, strong) NSMapTable<NSTitlebarAccessoryViewController *, NSNumber *> *nativeAccessories;
@@ -767,42 +781,83 @@ static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
     return windows;
 }
 
-// Preference toolbars center their native item viewers even with a leading
-// flexible space. Adjust only their layout center, scoped to attached Finderium
-// windows. Keep AppKit responsible for item placement, overflow and hit testing.
-static void FIInstallToolbarAlignment(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        Class cls = NSClassFromString(@"NSToolbarView");
-        SEL selector = NSSelectorFromString(@"layout:visualCenterXForCenterItems:");
-        Method method = class_getInstanceMethod(cls, selector);
-        if (!method || method_getNumberOfArguments(method) != 4) return;
-        char result[16], first[16], second[16];
-        method_getReturnType(method,result,sizeof(result));
-        method_getArgumentType(method,2,first,sizeof(first));
-        method_getArgumentType(method,3,second,sizeof(second));
-        if (result[0] != 'd' || first[0] != '@' || second[0] != '@') return;
-        IMP original = method_getImplementation(method);
-        IMP replacement = imp_implementationWithBlock(^double(NSView *view, id layout, id items) {
-            double center = ((double(*)(id,SEL,id,id))original)(view,selector,layout,items);
-            NSWindow *window = view.window;
-            if (!window) return center;
-            FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
-            if (!chrome.attached || !FIFlag(@"tabsEnabled",YES) || window.toolbarStyle != NSWindowToolbarStylePreference ||
-                ![items isKindOfClass:NSArray.class] || ![items count]) return center;
-            CGFloat width = 0;
-            for (id item in items) {
-                if (![item isKindOfClass:NSView.class]) return center;
-                CGFloat size = NSWidth(((NSView *)item).frame);
-                if (!isfinite(size) || size <= 0) return center;
-                width += size;
-            }
-            CGFloat available = NSWidth(view.bounds);
-            if (width >= available - 24) return center;
-            return MAX(center, available - 12 - width / 2);
-        });
-        method_setImplementation(method,replacement);
-    });
+// Offset the toolbar contents as one coordinate space, including native bezels
+// and hit testing. Keep every control's frame, size and parent unchanged.
+static void FIRestoreToolbarTopInset(FinderiumWindowChrome *chrome) {
+    NSView *toolbar=chrome.insetToolbar;
+    if (toolbar && NSEqualPoints(toolbar.bounds.origin,chrome.insetToolbarOrigin))
+        toolbar.boundsOrigin=chrome.originalToolbarOrigin;
+    chrome.insetToolbar=nil;
+}
+static void FIApplyToolbarTopInset(NSWindow *window) {
+    FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
+    NSView *toolbar=chrome.toolbarBackdrop.superview;
+    if (!chrome.attached || !toolbar) return;
+    if (chrome.insetToolbar!=toolbar) {
+        FIRestoreToolbarTopInset(chrome);
+        chrome.insetToolbar=toolbar;
+        chrome.originalToolbarOrigin=toolbar.bounds.origin;
+        NSPoint origin=toolbar.bounds.origin;
+        origin.y+=toolbar.isFlipped ? -2 : 2;
+        chrome.insetToolbarOrigin=origin;
+    }
+    NSPoint previous=toolbar.bounds.origin;
+    if (!NSEqualPoints(previous,chrome.insetToolbarOrigin)) {
+        toolbar.boundsOrigin=chrome.insetToolbarOrigin;
+        NSRect backdrop=chrome.toolbarBackdrop.frame;
+        backdrop.origin.x+=chrome.insetToolbarOrigin.x-previous.x;
+        backdrop.origin.y+=chrome.insetToolbarOrigin.y-previous.y;
+        chrome.toolbarBackdrop.frame=backdrop;
+    }
+}
+
+static void FIPositionFolderTitle(NSWindow *window) {
+    FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
+    if (chrome.folderTitle) chrome.folderTitle.hidden=YES;
+    if (!chrome.attached || !window.toolbar || !window.title.length) return;
+    NSToolbarItem *back=nil;
+    for (NSToolbarItem *item in window.toolbar.items) {
+        if ([item.itemIdentifier isEqual:@"com.apple.finder.BACK"]) back=item;
+        // Some toolbar delegates already provide the native folder title.
+        if ([item.itemIdentifier isEqual:@"folder"] || [item.itemIdentifier isEqual:@"com.apple.finder.TITLE"] ||
+            ([item.view isKindOfClass:NSTextField.class] && [((NSTextField *)item.view).stringValue isEqual:window.title])) return;
+    }
+    NSView *backView=back.view;
+    if (!backView || backView.isHiddenOrHasHiddenAncestor || backView.window!=window) return;
+    NSView *toolbarView=backView.superview;
+    while (toolbarView && ![NSStringFromClass(toolbarView.class) containsString:@"NSToolbarView"]) toolbarView=toolbarView.superview;
+    if (!toolbarView) return;
+    NSRect navigation=[backView convertRect:backView.bounds toView:toolbarView];
+    CGFloat left=NSMaxX(navigation)+14;
+    CGFloat right=NSWidth(toolbarView.bounds)-12;
+    NSMutableArray<NSView *> *views=[NSMutableArray arrayWithArray:toolbarView.subviews];
+    while (views.count) {
+        NSView *view=views.lastObject; [views removeLastObject];
+        if (view==chrome.folderTitle || view.isHiddenOrHasHiddenAncestor || view==backView || [view isDescendantOf:backView]) continue;
+        if ([view isKindOfClass:NSControl.class]) {
+            NSRect rect=[view convertRect:view.bounds toView:toolbarView];
+            if (NSWidth(rect)>0 && NSMaxX(rect)>left) right=MIN(right,NSMinX(rect)-18);
+            continue;
+        }
+        [views addObjectsFromArray:view.subviews];
+    }
+    CGFloat width=MIN(320,MAX(0,right-left));
+    if (width<48) return; // Give native controls priority in narrow windows.
+    if (!chrome.folderTitle) {
+        chrome.folderTitle=[FinderiumFolderTitle labelWithString:window.title];
+        chrome.folderTitle.font=[NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+        chrome.folderTitle.lineBreakMode=NSLineBreakByTruncatingMiddle;
+        chrome.folderTitle.maximumNumberOfLines=1;
+        chrome.folderTitle.clipsToBounds=YES;
+    }
+    if (chrome.folderTitle.superview!=toolbarView) [toolbarView addSubview:chrome.folderTitle];
+    chrome.folderTitle.stringValue=window.title;
+    NSString *theme=FIDesign(@"finderDesign");
+    chrome.folderTitle.textColor=FIPaletteHasRole(theme,@"Primary text") ? FIPaletteColor(theme,@"Primary text") : NSColor.labelColor;
+    CGFloat height=MIN(NSHeight(navigation),MAX(18,ceil(chrome.folderTitle.intrinsicContentSize.height)));
+    chrome.folderTitle.frame=NSMakeRect(left,NSMidY(navigation)-height/2,width,height);
+    chrome.folderTitle.toolTip=window.title;
+    chrome.folderTitle.hidden=NO;
 }
 
 // Use only AppKit built-in spacing items. Both can be mirrored to every
@@ -931,11 +986,20 @@ static void FIAlignToolbar(NSWindow *window) {
         NSToolbar *liveToolbar = weakToolbar;
         if (!FIFlag(@"tabsEnabled", YES) || !liveWindow.isVisible ||
             liveWindow.toolbar != liveToolbar || !liveToolbar || FIFlexibleSpace(liveToolbar)) return;
-        NSUInteger back = [liveToolbar.itemIdentifiers indexOfObject:@"com.apple.finder.BACK"];
-        if (back == NSNotFound) return;
-        [liveToolbar insertItemWithItemIdentifier:NSToolbarFlexibleSpaceItemIdentifier atIndex:back];
+        NSUInteger tools = [liveToolbar.itemIdentifiers indexOfObject:@"com.apple.finder.SWCH"];
+        if (tools == NSNotFound) tools = [liveToolbar.itemIdentifiers indexOfObject:@"views"];
+        if (tools == NSNotFound) {
+            NSUInteger back=[liveToolbar.itemIdentifiers indexOfObject:@"com.apple.finder.BACK"];
+            if (back!=NSNotFound) for (NSUInteger index=back+1; index<liveToolbar.items.count; index++) {
+                NSString *identifier=liveToolbar.items[index].itemIdentifier;
+                if (![identifier isEqual:NSToolbarSpaceItemIdentifier] && ![identifier isEqual:FIInsetIdentifier]) { tools=index; break; }
+            }
+        }
+        if (tools == NSNotFound) return;
+        // Leave navigation and the folder title at the start of the content area.
+        [liveToolbar insertItemWithItemIdentifier:NSToolbarFlexibleSpaceItemIdentifier atIndex:tools];
         [FISpacedToolbarFamilies() addObject:liveToolbar.identifier];
-        [FIOwnedToolbarSpaces() setObject:liveToolbar.items[back] forKey:liveToolbar];
+        [FIOwnedToolbarSpaces() setObject:liveToolbar.items[tools] forKey:liveToolbar];
         dispatch_async(dispatch_get_main_queue(), ^{ FIAttachTabStrip(liveWindow); });
     });
 }
@@ -1064,6 +1128,9 @@ void FIAttachTabStrip(NSWindow *window) {
     if ([FinderiumDualMode isBorrowedWindow:window]) { FIApplyWindowDesign(window); return; }
     NSRect originalFrame = window.frame;
     if (!FIFlag(@"tabsEnabled", YES)) {
+        FIRestoreToolbarTopInset(chrome);
+        [chrome.folderTitle removeFromSuperview];
+        chrome.folderTitle=nil;
         FIApplyWindowDesign(window);
         FIRestoreToolbarSpacing();
         if (!chrome.attached) return;
@@ -1088,36 +1155,32 @@ void FIAttachTabStrip(NSWindow *window) {
         chrome = [FinderiumWindowChrome new];
         chrome.nativeAccessories = [NSMapTable weakToStrongObjectsMapTable];
         chrome.sidebarLayouts = [NSMapTable weakToStrongObjectsMapTable];
-        chrome.windowButtonX = [NSMapTable weakToStrongObjectsMapTable];
-        for (NSNumber *type in @[@(NSWindowCloseButton), @(NSWindowMiniaturizeButton), @(NSWindowZoomButton)]) {
-            NSButton *button = [window standardWindowButton:type.integerValue];
-            if (button) {
-                NSRect rect = [button convertRect:button.bounds toView:nil];
-                [chrome.windowButtonX setObject:@(NSMinX(rect)) forKey:button];
-            }
-        }
         [FIWindowChromes() setObject:chrome forKey:window];
         chrome.strip = [[FinderiumTabStrip alloc] initWithHostWindow:window];
         chrome.accessory = [NSTitlebarAccessoryViewController new];
         chrome.accessory.view = chrome.strip;
         chrome.accessory.layoutAttribute = NSLayoutAttributeRight;
     }
-    FIInstallToolbarAlignment();
     chrome.updating = YES;
     if (!chrome.attached) {
         [window.contentView.superview layoutSubtreeIfNeeded];
         chrome.originalToolbarStyle = window.toolbarStyle;
         chrome.originalTitleVisibility = window.titleVisibility;
         chrome.originalSeparatorStyle = window.titlebarSeparatorStyle;
-        window.toolbarStyle = NSWindowToolbarStylePreference;
+        window.toolbarStyle = NSWindowToolbarStyleExpanded;
         window.titleVisibility = NSWindowTitleHidden;
         [window addTitlebarAccessoryViewController:chrome.accessory];
         chrome.attached = YES;
     }
     window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
     // Finder may reset its window configuration after tab changes.
-    if (window.toolbarStyle != NSWindowToolbarStylePreference) window.toolbarStyle = NSWindowToolbarStylePreference;
+    if (window.toolbarStyle != NSWindowToolbarStyleExpanded) window.toolbarStyle = NSWindowToolbarStyleExpanded;
     if (window.titleVisibility != NSWindowTitleHidden) window.titleVisibility = NSWindowTitleHidden;
+    // Keep the existing separate tab and toolbar rows; let AppKit size its controls.
+    FIApplyWindowDesign(window);
+    [window.contentView.superview layoutSubtreeIfNeeded];
+    if (!NSEqualRects(window.frame,originalFrame)) [window setFrame:originalFrame display:NO];
+    [window.contentView.superview layoutSubtreeIfNeeded];
     // Never change styleMask on a live tab. Rebuilding its frame can detach it
     // from the native tab group. Control only the sidebar's documented layout.
     NSMutableArray<NSViewController *> *controllers = [NSMutableArray array];
@@ -1163,9 +1226,7 @@ void FIAttachTabStrip(NSWindow *window) {
         NSButton *button = [window standardWindowButton:type.integerValue];
         if (!button || button.isHiddenOrHasHiddenAncestor) continue;
         NSRect rect = [button convertRect:button.bounds toView:nil];
-        NSNumber *originalX=[chrome.windowButtonX objectForKey:button];
-        CGFloat right=originalX ? originalX.doubleValue+NSWidth(rect) : NSMaxX(rect);
-        leading = MAX(leading, right + 14.0);
+        leading = MAX(leading, NSMaxX(rect) + 14.0);
     }
     // Track the native divider for toolbar navigation. The tab rail has its
     // own fixed leading edge after the traffic lights.
@@ -1193,17 +1254,7 @@ void FIAttachTabStrip(NSWindow *window) {
     // to preserve its old content size. Keep the user's outer window unchanged.
     if (!NSEqualRects(window.frame, originalFrame)) [window setFrame:originalFrame display:NO];
     [window.contentView.superview layoutSubtreeIfNeeded];
-    // Preference-style toolbars provide vertical breathing room, but normally
-    // align traffic lights with the tools. Keep the public standard buttons in
-    // the tab row, preserving their original horizontal positions.
     NSRect tabFrame = [chrome.strip convertRect:chrome.strip.bounds toView:nil];
-    for (NSButton *button in chrome.windowButtonX) {
-        if (!button.superview || button.isHidden) continue;
-        NSPoint position = NSMakePoint([[chrome.windowButtonX objectForKey:button] doubleValue],
-            NSMidY(tabFrame) - NSHeight(button.frame) / 2);
-        NSPoint local = [button.superview convertPoint:position fromView:nil];
-        if (!NSEqualPoints(button.frame.origin, local)) button.frameOrigin = local;
-    }
     NSButton *close=[window standardWindowButton:NSWindowCloseButton];
     NSView *buttonParent=close.superview;
     if (chrome.trafficBackdrop) chrome.trafficBackdrop.hidden=FIAlternativeAppearance();
@@ -1211,7 +1262,8 @@ void FIAttachTabStrip(NSWindow *window) {
         if (!chrome.trafficBackdrop) chrome.trafficBackdrop=[[FinderiumTrafficBackdrop alloc] initWithFrame:NSZeroRect];
         NSView *firstButton=close;
         for (NSView *child in buttonParent.subviews)
-            if ([chrome.windowButtonX objectForKey:(id)child]) { firstButton=child; break; }
+            if (child==close || child==[window standardWindowButton:NSWindowMiniaturizeButton] ||
+                child==[window standardWindowButton:NSWindowZoomButton]) { firstButton=child; break; }
         if (chrome.trafficBackdrop.superview!=buttonParent)
             [buttonParent addSubview:chrome.trafficBackdrop positioned:NSWindowBelow relativeTo:firstButton];
         NSRect traffic=NSMakeRect(0,NSMinY(tabFrame),NSMinX(tabFrame),NSHeight(tabFrame)+2);
@@ -1247,8 +1299,12 @@ void FIAttachTabStrip(NSWindow *window) {
     }
     [window.contentView.superview layoutSubtreeIfNeeded];
     chrome.toolbarBackdrop.needsDisplay=YES;
-    FIApplyNativeToolbarIconScale(window);
     FIApplyWindowDesign(window);
+    if (!NSEqualRects(window.frame,originalFrame)) [window setFrame:originalFrame display:NO];
+    [window.contentView.superview layoutSubtreeIfNeeded];
+    FIApplyToolbarTopInset(window);
+    FIPositionFolderTitle(window);
+    FIApplyNativeToolbarIconScale(window);
     [chrome.strip refresh];
     chrome.updating = NO;
 }
@@ -1414,7 +1470,7 @@ static void FIWriteServiceStatus(void) {
 
 void FIApplyPreferences(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
-    if (fabs(FIToolbarIconScale() - 1) < .001) FIRestoreAllToolbarIcons();
+    if (!FIFlag(@"serviceEnabled", YES)) FIRestoreAllToolbarIcons();
     if (!FIFlag(@"dualModeEnabled", YES) || !FIFlag(@"tabsEnabled", YES)) [FinderiumDualMode restoreAll];
     if (!FIFlag(@"cutPasteEnabled", YES)) FIClearCutIntent();
     for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);

@@ -70,8 +70,13 @@ static void FIRefreshChromeForTest(NSWindow *window) {
 
 @interface FITestViewModeControl : NSSegmentedControl
 @property NSUInteger styleWrites;
+@property NSUInteger sizeWrites;
 @end
 @implementation FITestViewModeControl
+- (void)setControlSize:(NSControlSize)size {
+    self.sizeWrites++;
+    [super setControlSize:size];
+}
 - (void)setSegmentStyle:(NSSegmentStyle)style {
     self.styleWrites++;
     [super setSegmentStyle:style];
@@ -109,6 +114,24 @@ static void FIRefreshChromeForTest(NSWindow *window) {
 - (void)selectViewMode:(NSSegmentedControl *)sender { /* Preserve native tracking in the fixture. */ }
 @end
 
+@interface FITestFinderToolbar : FITestToolbar
+@end
+@implementation FITestFinderToolbar
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return @[@"com.apple.finder.BACK",@"views",NSToolbarSpaceItemIdentifier,@"search"];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)flag {
+    if (![identifier isEqual:@"com.apple.finder.BACK"]) return [super toolbar:toolbar itemForItemIdentifier:identifier willBeInsertedIntoToolbar:flag];
+    NSToolbarItem *item=[[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.navigational=YES;
+    item.view=[NSSegmentedControl segmentedControlWithImages:@[
+        [NSImage imageWithSystemSymbolName:@"chevron.left" accessibilityDescription:@"Back"],
+        [NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:@"Forward"]]
+        trackingMode:NSSegmentSwitchTrackingMomentary target:nil action:nil];
+    return item;
+}
+@end
+
 static void Check(BOOL condition, NSString *message) {
     if (!condition) @throw [NSException exceptionWithName:@"ChromeTestFailure" reason:message userInfo:nil];
 }
@@ -130,6 +153,21 @@ static NSView *Find(NSView *root, NSString *name) {
         if (match) return match;
     }
     return nil;
+}
+static NSPoint ToolbarBackgroundPoint(NSWindow *window, CGFloat x) {
+    NSView *toolbar=Find(window.contentView.superview,@"NSToolbarView");
+    NSRect rect=[toolbar convertRect:toolbar.bounds toView:nil];
+    CGFloat left=NSMinX(window.contentLayoutRect);
+    if ([window.contentViewController isKindOfClass:NSSplitViewController.class]) {
+        for (NSSplitViewItem *item in ((NSSplitViewController *)window.contentViewController).splitViewItems) {
+            if (item.behavior!=NSSplitViewItemBehaviorSidebar || item.isCollapsed || item.viewController.view.window!=window) continue;
+            NSView *sidebar=item.viewController.view;
+            NSRect sidebarRect=[sidebar convertRect:sidebar.bounds toView:nil];
+            if (NSMinX(sidebarRect)<=left+1) left=MAX(left,NSMaxX(sidebarRect));
+        }
+    }
+    // Sample the central toolbar's empty bottom padding, not the sidebar or a native bezel.
+    return NSMakePoint(MAX(x,left+8),NSMinY(rect)+2);
 }
 static FinderiumTabStrip *Strip(NSWindow *window) {
     for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers) {
@@ -257,7 +295,7 @@ static void VerifyGeometry(NSWindow *window) {
     NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
     NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
     Check(fabs(NSMinX(tabs)-NSMaxX(traffic)-14)<=.5,[NSString stringWithFormat:@"Tabs do not start after traffic lights: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
-    Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,@"Traffic lights are not in the tab row");
+    Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,[NSString stringWithFormat:@"Traffic lights are not in the tab row: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
     Check(NSMaxX(tabs)<=NSWidth(window.frame)+.5,@"Tabs overflow the window");
     NSView *toolbar=Find(window.contentView.superview,@"NSToolbarView");
     Check(toolbar!=nil,@"Native toolbar missing");
@@ -310,6 +348,80 @@ static void Snapshot(NSWindow *window, NSString *name, NSString *output) {
     [root cacheDisplayInRect:rect toBitmapImageRep:rep];
     NSString *path = [output stringByAppendingPathComponent:name];
     Check([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES], @"Snapshot failed");
+}
+
+static void TestStockToolbarLayout(NSString *output) {
+    SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES);
+    CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    CFPreferencesSetAppValue(CFSTR("toolbarIconScalePercent"),(__bridge CFNumberRef)@100,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    NSWindow *window=[[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(100,100,1200,480)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskFullSizeContentView
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed=NO; window.title=@"WORK_PROGRAMMER";
+    AddSidebar(window);
+    FITestFinderToolbar *delegate=[FITestFinderToolbar new];
+    NSToolbar *toolbar=[[FISharedToolbar alloc] initWithIdentifier:@"FinderiumRegression.StockToolbar"];
+    toolbar.delegate=delegate;
+    toolbar.displayMode=NSToolbarDisplayModeIconOnly;
+    window.toolbarStyle=NSWindowToolbarStyleUnified;
+    window.toolbar=toolbar;
+    [window makeKeyAndOrderFront:nil]; Settle();
+    NSView *modes=nil,*back=nil;
+    for (NSToolbarItem *item in toolbar.items) {
+        if ([item.itemIdentifier isEqual:@"views"]) modes=item.view;
+        if ([item.itemIdentifier isEqual:@"com.apple.finder.BACK"]) back=item.view;
+    }
+    CGFloat stockHeight=NSHeight(modes.frame);
+    Check(stockHeight>0 && back!=nil,@"Stock toolbar fixture missing");
+    NSRect originalFrame=window.frame;
+    FIAttachTabStrip(window); Settle(); FIAttachTabStrip(window); Settle();
+    Check(NSEqualRects(window.frame,originalFrame),@"Stock toolbar metrics resized the window");
+    Check(window.toolbarStyle==NSWindowToolbarStyleExpanded,@"Tab and toolbar rows are not separated");
+    Check(((NSControl *)modes).controlSize==NSControlSizeLarge,@"Custom toolbar forced a larger native control size");
+    NSImage *defaultIcon=[((NSSegmentedControl *)modes) imageForSegment:0];
+    Check(fabs(MAX(defaultIcon.size.width,defaultIcon.size.height)-18)<.5,@"Custom toolbar default glyph is too small");
+    NSView *title=Find(window.contentView.superview,@"FinderiumFolderTitle");
+    Check(title!=nil && !title.isHidden && [((NSTextField *)title).stringValue isEqual:@"WORK_PROGRAMMER"],@"Folder title missing next to native navigation");
+    NSRect nav=[back convertRect:back.bounds toView:nil], caption=[title convertRect:title.bounds toView:nil];
+    NSRect tools=[modes convertRect:modes.bounds toView:nil];
+    NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
+    NSView *sidebar=split.splitViewItems.firstObject.viewController.view;
+    NSRect sidebarRect=[sidebar convertRect:sidebar.bounds toView:nil];
+    Check(NSMinX(nav)>=NSMaxX(sidebarRect)-1 && NSMinX(nav)<=NSMaxX(sidebarRect)+24,@"Navigation does not start at the content edge");
+    Check(NSMinX(caption)>=NSMaxX(nav)+8 && NSMaxX(caption)<=NSMinX(tools)-8,@"Folder title overlaps navigation or trailing tools");
+    Check([title hitTest:NSMakePoint(2,2)]==nil,@"Folder title intercepts native toolbar input");
+    VerifyGeometry(window);
+    NSView *toolbarView=Find(window.contentView.superview,@"NSToolbarView");
+    Check(fabs(toolbarView.bounds.origin.y-(toolbarView.isFlipped ? -2 : 2))<.01,@"Toolbar is missing its 2-point top inset");
+    NSRect insetNavigation=[back convertRect:back.bounds toView:nil];
+    FITestViewModeControl *modeControl=(FITestViewModeControl *)modes;
+    NSUInteger sizeWrites=modeControl.sizeWrites, styleWrites=modeControl.styleWrites;
+    for (NSInteger refresh=0; refresh<10; refresh++) { FIAttachTabStrip(window); Settle(); }
+    Check(NSEqualRects([back convertRect:back.bounds toView:nil],insetNavigation),@"Toolbar top inset accumulates on refresh");
+    Check(modeControl.sizeWrites==sizeWrites && modeControl.styleWrites==styleWrites,@"Stock toolbar refresh repeatedly rebuilt native controls");
+    Check([modeControl imageForSegment:0]!=nil,@"Stock toolbar lost the first view-mode icon");
+    [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
+    Snapshot(window,@"stock-navigation-wide.png",output);
+    window.title=@"Renamed project"; FIAttachTabStrip(window);
+    Check([((NSTextField *)title).stringValue isEqual:window.title],@"Folder title did not update after navigation");
+    for (NSNumber *width in @[@800,@640,@520]) {
+        NSRect frame=window.frame; frame.size.width=width.doubleValue; [window setFrame:frame display:YES];
+        FIAttachTabStrip(window); Settle(); FIAttachTabStrip(window);
+        if (!title.isHidden) {
+            NSRect titleRect=[title convertRect:title.bounds toView:nil];
+            NSRect modesRect=[modes convertRect:modes.bounds toView:nil];
+            Check(NSMaxX(titleRect)<=NSMinX(modesRect)-8,@"Folder title collides with controls after narrowing");
+        }
+    }
+    Snapshot(window,@"stock-navigation-narrow.png",output);
+    [window setFrame:originalFrame display:YES]; Settle();
+    SetFlag(@"serviceEnabled",NO); FIApplyPreferences(); Settle();
+    Check(NSEqualPoints(toolbarView.bounds.origin,NSZeroPoint),@"Stopping did not restore the toolbar origin");
+    Check(Find(window.contentView.superview,@"FinderiumFolderTitle")==nil && window.toolbarStyle==NSWindowToolbarStyleUnified,@"Stop did not restore the stock toolbar");
+    Check(NSHeight(modes.frame)>=stockHeight-.5,[NSString stringWithFormat:@"Stop did not restore stock icon metrics: size=%lu height=%.1f original=%.1f",(unsigned long)((NSControl *)modes).controlSize,NSHeight(modes.frame),stockHeight]);
+    [window close];
+    NSLog(@"Toolbar: larger default glyphs, leading back/forward and folder title, trailing tools, narrow layout and restoration passed");
 }
 
 static void TestChromiumPalette(void) {
@@ -372,14 +484,16 @@ static void TestChromiumPalette(void) {
             [search.backgroundColor isEqual:nativeSearchBackground],@"Chromium changed managed search properties");
         Check(viewModes.segmentStyle==nativeSegmentStyle && back.isBordered==nativeBackBorder,@"Chromium changed native toolbar bezels or segment style");
         Check(viewModes.selectedSegmentBezelColor==nativeSegmentBezel || [viewModes.selectedSegmentBezelColor isEqual:nativeSegmentBezel],@"Chromium overrode native segment validation styling");
-        Check([viewModes imageForSegment:0]==nativeFirstImage,@"Chromium replaced the native first view-mode icon at 100%");
+        NSImage *defaultFirstImage=[viewModes imageForSegment:0];
+        NSSize defaultGlyphSize=defaultFirstImage.size;
+        Check(defaultFirstImage!=nil,@"Chromium lost the default first view-mode icon");
         Settle();
         NSUInteger writes=viewModes.styleWrites;
         NSRect nativeModeFrame=viewModes.frame;
         NSView *nativeModeParent=viewModes.superview;
         for (NSInteger refresh=0; refresh<12; refresh++) { FIApplyPreferences(); Settle(); }
         Check(viewModes.styleWrites==writes,@"Theme refresh repeatedly rebuilt the native view-mode cell");
-        Check(viewModes.selectedSegment==1 && [viewModes imageForSegment:0]==nativeFirstImage,@"First view-mode icon disappeared or the selected mode changed after repeated refresh");
+        Check(viewModes.selectedSegment==1 && [viewModes imageForSegment:0]==defaultFirstImage,@"First view-mode icon disappeared or the selected mode changed after repeated refresh");
         Check(NSEqualRects(viewModes.frame,nativeModeFrame) && viewModes.superview==nativeModeParent,@"Theme refresh moved or reparented native view-mode controls");
         for (NSNumber *scale in @[@80,@100,@125,@100]) {
             CFPreferencesSetAppValue(CFSTR("toolbarIconScalePercent"),(__bridge CFNumberRef)scale,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
@@ -390,7 +504,7 @@ static void TestChromiumPalette(void) {
                 Check(image!=nil && image.size.width>0 && image.size.height>0,@"A view-mode icon disappeared during icon resizing");
             }
         }
-        Check([viewModes imageForSegment:0]==nativeFirstImage,@"100% reset did not restore the first view-mode icon");
+        Check(NSEqualSizes([viewModes imageForSegment:0].size,defaultGlyphSize),@"100% reset did not restore the default glyph size");
         Check(Find(window.contentView.superview,@"FinderiumPaletteDecoration")!=nil,@"Chromium window border missing");
         NSView *tab=[[Strip(window) valueForKey:@"tabs"] firstObject];
         Check(tab!=nil,@"Chromium tab missing");
@@ -404,6 +518,7 @@ static void TestChromiumPalette(void) {
         Check(ColorDifference([NSColor colorWithCGColor:(__bridge CGColorRef)fill.colors.firstObject],FIPaletteColor(@"chromium",@"Active tab"))<.001,@"Chromium active tab color mismatch");
     }
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
+    Check([viewModes imageForSegment:0]==nativeFirstImage,@"Stopping did not restore the original view-mode image");
     Check(window.appearance==originalWindowAppearance && selected.selectionHighlightStyle==nativeStyle,@"Stop did not restore native appearance and selection");
     Check(search.isBezeled==nativeBezeled && [search.backgroundColor isEqual:nativeSearchBackground],@"Stop did not restore native search field");
     Check(Find(window.contentView.superview,@"FinderiumPaletteDecoration")==nil,@"Stop left custom Chromium backgrounds or border behind");
@@ -533,6 +648,10 @@ int main(int argc, const char *argv[]) {
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app finishLaunching];
+        if (argc > 1 && [@(argv[1]) isEqualToString:@"--stock-layout-only"]) {
+            @try { TestStockToolbarLayout(argc>2 ? @(argv[2]) : NSTemporaryDirectory()); return 0; }
+            @catch (NSException *exception) { NSLog(@"Stock toolbar test failed: %@",exception.reason); return 1; }
+        }
         if (argc > 1 && [@(argv[1]) isEqualToString:@"--chromium-only"]) {
             @try { TestChromiumPalette(); return 0; }
             @catch (NSException *exception) { NSLog(@"Chromium test failed: %@",exception.reason); return 1; }
@@ -612,7 +731,7 @@ int main(int argc, const char *argv[]) {
                 FIApplyPreferences(); Settle();
                 NSString *tinted=[theme isEqual:NSAppearanceNameAqua] ? @"chromium-light-toolbar.png" : @"chromium-dark-toolbar.png";
                 Snapshot(host,tinted,output);
-                NSColor *toolbar=SampleBackground(host,[output stringByAppendingPathComponent:tinted],NSMakePoint(500,320));
+                NSColor *toolbar=SampleBackground(host,[output stringByAppendingPathComponent:tinted],ToolbarBackgroundPoint(host,500));
                 CGFloat luminance=toolbar.redComponent*.2126+toolbar.greenComponent*.7152+toolbar.blueComponent*.0722;
                 Check(luminance<.4,@"Chromium toolbar must remain dark in both system appearances");
                 NSView *activeTab=[[Strip(host) valueForKey:@"tabs"] firstObject];
@@ -846,8 +965,8 @@ int main(int argc, const char *argv[]) {
                 FIApplyPreferences(); Settle();
                 NSString *shot=[NSString stringWithFormat:@"toolbar-tint-%@.png",percent];
                 Snapshot(host,shot,output);
-                NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(30,320));
-                NSColor *right=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(970,320));
+                NSColor *left=SampleBackground(host,[output stringByAppendingPathComponent:shot],ToolbarBackgroundPoint(host,30));
+                NSColor *right=SampleBackground(host,[output stringByAppendingPathComponent:shot],ToolbarBackgroundPoint(host,970));
                 CGFloat difference=ColorDifference(left,right);
                 if (percent.intValue==0) { zeroTint=left; Check(difference<.03,@"0% toolbar tint is not flat"); }
                 else Check(difference>previousDifference+.04,@"Toolbar color intensity did not change the rendered gradient");
@@ -856,7 +975,7 @@ int main(int argc, const char *argv[]) {
             }
             SetFlag(@"toolbarTintEnabled",NO); FIApplyPreferences(); Settle();
             Snapshot(host,@"toolbar-tint-disabled.png",output);
-            Check(ColorDifference(zeroTint,SampleBackground(host,[output stringByAppendingPathComponent:@"toolbar-tint-disabled.png"],NSMakePoint(30,320)))<.03,@"Toolbar tint did not restore its original color");
+            Check(ColorDifference(zeroTint,SampleBackground(host,[output stringByAppendingPathComponent:@"toolbar-tint-disabled.png"],ToolbarBackgroundPoint(host,30)))<.03,@"Toolbar tint did not restore its original color");
             CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)toolbarFinder,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
             FIApplyPreferences(); Settle();
             // reloadData above cleared the fixture selection; start this scenario with a real selection.
@@ -1115,8 +1234,7 @@ int main(int argc, const char *argv[]) {
             SetFlag(@"tabsEnabled", YES);
             FIAttachTabStrip(host);
             Check(Strip(host) != nil, @"Re-enabling tabs failed");
-            // The private layout seam must leave unrelated preference windows
-            // centered, even after Finderium has installed its scoped hook.
+            // Managed toolbar layout must not change unrelated preference windows.
             NSWindow *unmanaged = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,400)
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView
                 backing:NSBackingStoreBuffered defer:NO];

@@ -271,7 +271,7 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
         [pane.bar.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
         [pane.bar.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
         [pane.bar.topAnchor constraintEqualToAnchor:pane.view.topAnchor],
-        [pane.bar.heightAnchor constraintEqualToConstant:38],
+        [pane.bar.heightAnchor constraintEqualToConstant:44],
         [pane.body.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
         [pane.body.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
         [pane.body.topAnchor constraintEqualToAnchor:pane.bar.bottomAnchor],
