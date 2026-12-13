@@ -1454,8 +1454,7 @@ void FIAttachTabStrip(NSWindow *window) {
         NSRect rect = [button convertRect:button.bounds toView:nil];
         leading = MAX(leading, NSMaxX(rect) + trafficShift + FIGeometry().trafficTabGap);
     }
-    // Track the native divider for toolbar navigation. The tab rail has its
-    // own fixed leading edge after the traffic lights.
+    // Align the tab rail and toolbar navigation with the native sidebar edge.
     for (NSSplitViewItem *item in chrome.sidebarLayouts) {
         NSView *sidebar = item.viewController.view;
         if (item.isCollapsed || sidebar.window != window || sidebar.isHiddenOrHasHiddenAncestor) continue;
@@ -1463,7 +1462,7 @@ void FIAttachTabStrip(NSWindow *window) {
         if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0) continue;
         // A sidebar in the right half of Dual Mode must not shift the whole row.
         if (NSMinX(rect) > NSMinX(window.contentLayoutRect) + 1.0) continue;
-        if (FIAlternativeAppearance()) leading=MAX(leading,NSMaxX(rect));
+        leading=MAX(leading,NSMaxX(rect));
         for (NSView *ancestor = sidebar.superview; ancestor; ancestor = ancestor.superview) {
             if ([ancestor isKindOfClass:NSSplitView.class]) { sidebarSplit = (NSSplitView *)ancestor; break; }
         }

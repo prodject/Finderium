@@ -299,7 +299,7 @@ static void VerifyGeometry(NSWindow *window) {
     NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
     NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
     CGFloat leading=NSMaxX(traffic)+FIGeometry().trafficTabGap;
-    if (FIAlternativeAppearance() && [window.contentViewController isKindOfClass:NSSplitViewController.class]) {
+    if ([window.contentViewController isKindOfClass:NSSplitViewController.class]) {
         NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
         for (NSSplitViewItem *item in split.splitViewItems) {
             if (item.behavior!=NSSplitViewItemBehaviorSidebar || item.isCollapsed || item.viewController.view.isHiddenOrHasHiddenAncestor) continue;
@@ -312,7 +312,7 @@ static void VerifyGeometry(NSWindow *window) {
         NSRect closeRect=[close convertRect:close.bounds toView:nil];
         Check(fabs(NSMinX(closeRect)-FIGeometry().trafficLeadingInset)<.5,@"Traffic lights have insufficient leading inset");
     }
-    if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMinX(tabs)-leading)<=.5,[NSString stringWithFormat:@"Tabs do not start after traffic lights: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
+    if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMinX(tabs)-leading)<=.5,[NSString stringWithFormat:@"Tabs do not follow the sidebar boundary: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
     if (!zoom.isHiddenOrHasHiddenAncestor) Check(fabs(NSMidY(tabs)-NSMidY(traffic))<=1,[NSString stringWithFormat:@"Traffic lights are not in the tab row: %@ / %@",NSStringFromRect(tabs),NSStringFromRect(traffic)]);
     Check(NSMaxX(tabs)<=NSWidth(window.frame)+.5,@"Tabs overflow the window");
     NSView *nativeToolbar=FINativeToolbarView(window);
@@ -914,7 +914,7 @@ int main(int argc, const char *argv[]) {
             split.splitViewItems.firstObject.collapsed = YES;
             VerifyGeometry(host);
             NSRect collapsedRow = [Strip(host) convertRect:Strip(host).bounds toView:nil];
-            Check(fabs(NSMinX(collapsedRow)-NSMinX(expandedRow))<.5,@"Sidebar collapse moved the common tab rail");
+            Check(NSMinX(collapsedRow)<=NSMinX(expandedRow)+.5,@"Collapsing the sidebar moved tabs away from the traffic lights");
             split.splitViewItems.firstObject.collapsed = NO;
             VerifyGeometry(host);
             for (NSAppearanceName theme in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
