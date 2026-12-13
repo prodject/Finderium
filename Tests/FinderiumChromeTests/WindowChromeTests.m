@@ -420,7 +420,21 @@ static void TestSidebarHeaderRegression(NSString *output) {
         Check(Find(header,@"FinderiumSidebarHeaderCorner")==nil,@"Decorative sidebar patch returned");
         NSView *paint=Find(header,@"FinderiumToolbarBackdrop");
         NSRect fill=[paint convertRect:paint.bounds toView:nil];
-        Check(NSMinX(fill)<=NSMinX(column)+.5,@"Header is cut off at the sidebar boundary");
+        Check(NSMinX(fill)>=NSMaxX(column)-.5,@"Toolbar covers the sidebar column");
+        NSRect row=[nativeRow convertRect:nativeRow.bounds toView:nil];
+        Check(!NSIntersectsRect(fill,row),@"Toolbar background covers a native sidebar row");
+        NSView *frameRoot=window.contentView.superview;
+        NSPoint rowPoint=[frameRoot convertPoint:NSMakePoint(NSMidX(row),NSMidY(row)) fromView:nil];
+        NSView *rowHit=[frameRoot hitTest:rowPoint];
+        Check(rowHit==sidebar || [rowHit isDescendantOf:sidebar],@"Header intercepts clicks on a native sidebar row");
+        NSMutableArray<NSView *> *headerViews=[NSMutableArray arrayWithObject:header];
+        while (headerViews.count) {
+            NSView *view=headerViews.lastObject; [headerViews removeLastObject];
+            NSString *name=NSStringFromClass(view.class);
+            if (([name isEqual:@"FinderiumToolbarBackdrop"] || [name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumDesignSurface"]) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds))
+                Check(!NSIntersectsRect([view convertRect:view.bounds toView:nil],row),@"Header paint hides the native sidebar row");
+            [headerViews addObjectsFromArray:view.subviews];
+        }
         Check(window.toolbarStyle==NSWindowToolbarStyleExpanded,@"Header changed the native toolbar layout");
         NSView *alternativeSurface=Find(window.contentView.superview,@"FinderiumAlternativeDesignSurface");
         Check((alternativeSurface!=nil)==alternative.boolValue,@"Alternative renderer did not switch in or out");
@@ -435,7 +449,7 @@ static void TestSidebarHeaderRegression(NSString *output) {
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
     Check(Find(window.contentView.superview,@"FinderiumSidebarHeaderCorner")==nil,@"Stopping left the sidebar corner behind");
     [window close];
-    NSLog(@"PASS: stable native layout, continuous header, unchanged sidebar, alternative switching");
+    NSLog(@"PASS: sidebar rows unobscured, unchanged native layout, alternative switching");
 }
 
 static void SetFullscreen(NSWindow *window, BOOL enabled) {

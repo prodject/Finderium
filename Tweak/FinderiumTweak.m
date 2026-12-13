@@ -412,6 +412,24 @@ static NSSet<NSView *> *FISidebarRoots(NSWindow *window) {
     return roots;
 }
 
+// Only the central header is ours. Full-height Finder sidebars retain their
+// original safe area, scroll position, material and input region.
+static NSRect FIHeaderContentBounds(NSWindow *window, NSView *owner, NSRect bounds) {
+    CGFloat left=NSMinX(bounds), right=NSMaxX(bounds);
+    for (NSView *sidebar in FISidebarRoots(window)) {
+        if (sidebar.window!=window || sidebar.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(sidebar.visibleRect) || NSWidth(sidebar.bounds)<=0) continue;
+        NSRect native=[sidebar convertRect:sidebar.bounds toView:nil];
+        NSRect screen=[window convertRectToScreen:native];
+        NSRect host=[owner.window convertRectFromScreen:screen];
+        NSRect local=[owner convertRect:host fromView:nil];
+        if (NSMinX(native)<=NSMinX(window.contentLayoutRect)+1) left=MAX(left,NSMaxX(local));
+        else if (NSMinX(native)>NSWidth(window.frame)/2) right=MIN(right,NSMinX(local));
+    }
+    bounds.origin.x=MIN(NSMaxX(bounds),MAX(NSMinX(bounds),left));
+    bounds.size.width=MAX(0,right-NSMinX(bounds));
+    return bounds;
+}
+
 // Finder may wrap its file view in an intermediate document container.
 static BOOL FIContainsFileView(NSView *document) {
     if (!document) return NO;
@@ -579,6 +597,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
             else world.size.height=MAX(0,MIN(NSMaxY(world),boundary)-NSMinY(world));
             panel = [owner convertRect:world fromView:nil];
         }
+        if ([role isEqual:@"Toolbar"]) panel=FIHeaderContentBounds(window,owner,panel);
         surface.frame = panel;
         surface.autoresizingMask = NSViewNotSizable;
         surface.hidden = NSIsEmptyRect(panel);
@@ -932,13 +951,13 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
         [toolbar.superview addSubview:chrome.toolbarBand positioned:NSWindowBelow relativeTo:toolbar];
     NSRect header=[toolbar.superview convertRect:toolbar.superview.bounds toView:nil];
     NSRect band=NSMakeRect(NSMinX(header),NSMaxY(header)-geometry.tabBarHeight-geometry.toolbarHeight,NSWidth(header),geometry.toolbarHeight);
-    chrome.toolbarBand.frame=[toolbar.superview convertRect:band fromView:nil];
+    chrome.toolbarBand.frame=FIHeaderContentBounds(window,toolbar.superview,[toolbar.superview convertRect:band fromView:nil]);
     chrome.toolbarBand.autoresizingMask=NSViewWidthSizable | (toolbar.superview.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
     chrome.toolbarBand.needsDisplay=YES;
     NSRect backdrop=chrome.toolbarBackdrop.frame;
     backdrop.origin.y=toolbar.bounds.origin.y;
     backdrop.size.height=NSHeight(toolbar.bounds);
-    chrome.toolbarBackdrop.frame=backdrop;
+    chrome.toolbarBackdrop.frame=FIHeaderContentBounds(window,toolbar,backdrop);
     NSRect tabFrame=[chrome.strip convertRect:chrome.strip.bounds toView:nil];
     FICenterTrafficLights(window,chrome,tabFrame);
     if (metricsChanged) {
@@ -1461,7 +1480,7 @@ void FIAttachTabStrip(NSWindow *window) {
         if (chrome.toolbarBackdrop.superview != view)
             [view addSubview:chrome.toolbarBackdrop positioned:NSWindowBelow relativeTo:nil];
         NSRect panel = view.bounds;
-        chrome.toolbarBackdrop.frame = panel;
+        chrome.toolbarBackdrop.frame = FIHeaderContentBounds(window,view,panel);
         chrome.toolbarBackdrop.hidden = NSIsEmptyRect(panel);
     }
     [window.contentView.superview layoutSubtreeIfNeeded];

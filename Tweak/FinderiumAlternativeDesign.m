@@ -520,7 +520,7 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
             [owner addSubview:surface positioned:NSWindowBelow relativeTo:nil];
             [state.surfaces setObject:surface forKey:owner];
         }
-        // Every central fill, including header fills, stops at native sidebars.
+        // Toolbar and file fills stop at native sidebars; the tab rail stays continuous.
         NSRect panel = owner.bounds;
         NSString *ownerClass = NSStringFromClass(owner.class);
         BOOL titlebar=[ownerClass containsString:@"NSTitlebarView"];
@@ -535,9 +535,9 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
             }
         }
         NSRect world=[owner convertRect:panel toView:nil];
-        // Header materials span the whole window, just as in the stable native
-        // layout. Only file-area surfaces are clipped at the sidebar boundary.
-        if (owner==window.contentView || [owner isDescendantOf:window.contentView])
+        // Keep the full-width tab rail, but never paint toolbar materials over
+        // the native sidebar rows below it.
+        if (!titlebar)
             world=NSIntersectionRect(world,paintRegion);
         panel=NSIsEmptyRect(world) ? NSZeroRect : [owner convertRect:world fromView:nil];
         surface.autoresizingMask = NSViewNotSizable;
