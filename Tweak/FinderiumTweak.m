@@ -783,7 +783,9 @@ void FIDrawToolbarSurface(NSView *view) {
     NSColor *rail=FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip");
     CGFloat width=MIN(NSWidth(self.bounds),FIGeometry().trafficBlendWidth);
     NSRect transition=NSMakeRect(NSMaxX(self.bounds)-width,NSMinY(self.bounds),width,NSHeight(self.bounds));
-    NSGradient *blend=[[NSGradient alloc] initWithStartingColor:[rail colorWithAlphaComponent:0] endingColor:rail];
+    NSGradient *blend=[[NSGradient alloc] initWithColorsAndLocations:
+        [rail colorWithAlphaComponent:0],0.0, [rail colorWithAlphaComponent:.15625],.25,
+        [rail colorWithAlphaComponent:.5],.5, [rail colorWithAlphaComponent:.84375],.75, rail,1.0,nil];
     [blend drawInRect:transition angle:0];
 }
 @end
@@ -823,6 +825,23 @@ void FIDrawToolbarSurface(NSView *view) {
 }
 @end
 
+// Route input in the transparent header area to the native sidebar below it.
+@interface FinderiumSidebarInputBridge : NSView
+@property (nonatomic, weak) NSView *sidebar;
+@end
+@implementation FinderiumSidebarInputBridge
+- (BOOL)isAccessibilityElement { return NO; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (NSView *)hitTest:(NSPoint)point {
+    if (self.isHiddenOrHasHiddenAncestor || self.sidebar.isHiddenOrHasHiddenAncestor || !self.sidebar.window) return nil;
+    NSPoint local=[self convertPoint:point fromView:self.superview];
+    if (!NSPointInRect(local,self.bounds)) return nil;
+    NSPoint screen=[self.window convertPointToScreen:[self.superview convertPoint:point toView:nil]];
+    NSPoint world=[self.sidebar.window convertPointFromScreen:screen];
+    return [self.sidebar hitTest:[self.sidebar.superview convertPoint:world fromView:nil]];
+}
+@end
+
 @interface FinderiumWindowChrome : NSObject
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
@@ -830,6 +849,7 @@ void FIDrawToolbarSurface(NSView *view) {
 @property (nonatomic) BOOL originalToolbarClipping;
 @property (nonatomic) BOOL savedToolbarClipping;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
+@property (nonatomic, strong) NSMapTable<NSView *, FinderiumSidebarInputBridge *> *sidebarInputBridges;
 @property (nonatomic, weak) NSView *trafficContainer;
 @property (nonatomic) BOOL trafficContainerClipping;
 @property (nonatomic, strong) FinderiumFolderTitle *folderTitle;
@@ -876,6 +896,8 @@ static void FIRestoreToolbarTopInset(FinderiumWindowChrome *chrome) {
     chrome.insetToolbar=nil;
 }
 static void FIRestoreHeaderGeometry(FinderiumWindowChrome *chrome) {
+    for (NSView *bridge in chrome.sidebarInputBridges.objectEnumerator.allObjects) [bridge removeFromSuperview];
+    [chrome.sidebarInputBridges removeAllObjects];
     NSUInteger index=[chrome.window.titlebarAccessoryViewControllers indexOfObjectIdenticalTo:chrome.toolbarSpace];
     if (index!=NSNotFound) [chrome.window removeTitlebarAccessoryViewControllerAtIndex:index];
     chrome.toolbarSpace=nil;
@@ -997,6 +1019,30 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     chrome.toolbarBackdrop.frame=FIHeaderContentBounds(window,toolbar,backdrop);
     NSRect tabFrame=[chrome.strip convertRect:chrome.strip.bounds toView:nil];
     FICenterTrafficLights(window,chrome,tabFrame);
+    if (!chrome.sidebarInputBridges) chrome.sidebarInputBridges=[NSMapTable weakToStrongObjectsMapTable];
+    NSSet<NSView *> *sidebars=FISidebarRoots(window);
+    for (NSView *sidebar in chrome.sidebarInputBridges.keyEnumerator.allObjects) {
+        if (![sidebars containsObject:sidebar] || sidebar.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(sidebar.visibleRect)) {
+            [[chrome.sidebarInputBridges objectForKey:sidebar] removeFromSuperview];
+            [chrome.sidebarInputBridges removeObjectForKey:sidebar];
+        }
+    }
+    for (NSView *sidebar in sidebars) {
+        if (!sidebar.window || sidebar.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(sidebar.visibleRect)) continue;
+        FinderiumSidebarInputBridge *bridge=[chrome.sidebarInputBridges objectForKey:sidebar];
+        if (!bridge) {
+            bridge=[[FinderiumSidebarInputBridge alloc] initWithFrame:NSZeroRect];
+            bridge.sidebar=sidebar;
+            [chrome.sidebarInputBridges setObject:bridge forKey:sidebar];
+        }
+        NSRect screen=[sidebar.window convertRectToScreen:[sidebar convertRect:sidebar.visibleRect toView:nil]];
+        NSRect world=[toolbar.window convertRectFromScreen:screen];
+        NSRect input=NSIntersectionRect(world,NSMakeRect(NSMinX(header),NSMinY(header),NSWidth(header),MAX(0,NSMinY(tabFrame)-NSMinY(header))));
+        bridge.frame=[toolbar.superview convertRect:input fromView:nil];
+        bridge.hidden=NSIsEmptyRect(input);
+        if (bridge.superview!=toolbar.superview) [bridge removeFromSuperview];
+        [toolbar.superview addSubview:bridge positioned:NSWindowAbove relativeTo:toolbar];
+    }
     if (metricsChanged) {
         __weak NSWindow *weakWindow=window;
         dispatch_async(dispatch_get_main_queue(), ^{ if (weakWindow) FIAttachTabStrip(weakWindow); });

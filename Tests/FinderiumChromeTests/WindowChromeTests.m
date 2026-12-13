@@ -432,6 +432,13 @@ static void TestSidebarHeaderRegression(NSString *output) {
         NSPoint rowPoint=[frameRoot convertPoint:NSMakePoint(NSMidX(row),NSMidY(row)) fromView:nil];
         NSView *rowHit=[frameRoot hitTest:rowPoint];
         Check(rowHit==sidebar || [rowHit isDescendantOf:sidebar],@"Header intercepts clicks on a native sidebar row");
+        NSView *firstItem=nil;
+        for (NSView *child in sidebar.subviews) if ([child.identifier isEqualToString:@"sidebarFirstItem"]) firstItem=child;
+        Check(firstItem!=nil,@"First sidebar item missing");
+        NSRect firstRect=[firstItem convertRect:firstItem.bounds toView:nil];
+        NSPoint firstPoint=[frameRoot convertPoint:NSMakePoint(NSMidX(firstRect),NSMidY(firstRect)) fromView:nil];
+        NSView *firstHit=[frameRoot hitTest:firstPoint];
+        Check(firstHit==sidebar || [firstHit isDescendantOf:sidebar],[NSString stringWithFormat:@"Header intercepts first sidebar item: %@",NSStringFromClass(firstHit.class)]);
         NSMutableArray<NSView *> *headerViews=[NSMutableArray arrayWithObject:header];
         while (headerViews.count) {
             NSView *view=headerViews.lastObject; [headerViews removeLastObject];
@@ -453,6 +460,7 @@ static void TestSidebarHeaderRegression(NSString *output) {
     FIApplyPreferences(); Settle();
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
     Check(Find(window.contentView.superview,@"FinderiumSidebarHeaderCorner")==nil,@"Stopping left the sidebar corner behind");
+    Check(Find(window.contentView.superview,@"FinderiumSidebarInputBridge")==nil,@"Stopping left sidebar input routing behind");
     [window close];
     NSLog(@"PASS: sidebar rows unobscured, unchanged native layout, alternative switching");
 }
