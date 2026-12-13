@@ -279,7 +279,8 @@ static void VerifyAlternativeSidebarPainting(NSWindow *window) {
         NSString *name=NSStringFromClass(view.class);
         if (([name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumAlternativeWindowGlass"]) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
             NSRect world=[view convertRect:view.bounds toView:nil];
-            Check(NSMinX(world)>=NSMaxX(sidebarRect)-.5,@"Central theme paint overlaps the left sidebar column");
+            if (view.superview==window.contentView || [view.superview isDescendantOf:window.contentView])
+                Check(NSMinX(world)>=NSMaxX(sidebarRect)-.5,@"File-area theme paint overlaps the left sidebar column");
         }
         [views addObjectsFromArray:view.subviews];
     }
@@ -415,21 +416,12 @@ static void TestSidebarHeaderRegression(NSString *output) {
         Check(NSEqualRects(nativeRow.frame,originalRow),@"Header moved the native sidebar row");
         Check(sidebar.additionalSafeAreaInsets.top==0 && split.splitViewItems.firstObject.allowsFullHeightLayout,@"Header changed native sidebar layout");
         NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
-        NSView *corner=Find(FINativeToolbarView(window).superview,@"FinderiumSidebarHeaderCorner");
-        Check(corner && !corner.isHidden && [corner hitTest:NSMakePoint(2,2)]==nil,@"Sidebar corner intercepts native input or is missing");
-        NSRect cap=[corner convertRect:corner.bounds toView:nil];
-        NSRect row=[nativeRow convertRect:nativeRow.bounds toView:nil];
-        Check(!NSIntersectsRect(cap,row),@"Sidebar corner covers native content");
-        Check(fabs(NSMaxX(cap)-NSMaxX(column))<.5,@"Sidebar corner does not follow the divider");
-        NSMutableArray<NSView *> *views=[NSMutableArray arrayWithObject:FINativeToolbarView(window).superview];
-        while (views.count) {
-            NSView *view=views.lastObject; [views removeLastObject];
-            if ([NSStringFromClass(view.class) isEqual:@"FinderiumToolbarBackdrop"] && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
-                NSRect paint=[view convertRect:view.bounds toView:nil];
-                Check(NSMinX(paint)>=NSMaxX(column)-.5,@"Custom toolbar paint overlaps the native sidebar");
-            }
-            [views addObjectsFromArray:view.subviews];
-        }
+        NSView *header=FINativeToolbarView(window).superview;
+        Check(Find(header,@"FinderiumSidebarHeaderCorner")==nil,@"Decorative sidebar patch returned");
+        NSView *paint=Find(header,@"FinderiumToolbarBackdrop");
+        NSRect fill=[paint convertRect:paint.bounds toView:nil];
+        Check(NSMinX(fill)<=NSMinX(column)+.5,@"Header is cut off at the sidebar boundary");
+        Check(window.toolbarStyle==NSWindowToolbarStyleExpanded,@"Header changed the native toolbar layout");
         NSView *alternativeSurface=Find(window.contentView.superview,@"FinderiumAlternativeDesignSurface");
         Check((alternativeSurface!=nil)==alternative.boolValue,@"Alternative renderer did not switch in or out");
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -437,13 +429,13 @@ static void TestSidebarHeaderRegression(NSString *output) {
     }
     split.splitViewItems.firstObject.collapsed=YES;
     FIApplyPreferences(); Settle();
-    Check(Find(FINativeToolbarView(window).superview,@"FinderiumSidebarHeaderCorner").isHidden,@"Collapsed sidebar left a floating corner");
+    Check(Find(FINativeToolbarView(window).superview,@"FinderiumSidebarHeaderCorner")==nil,@"Collapsed sidebar left a decorative patch");
     split.splitViewItems.firstObject.collapsed=NO;
     FIApplyPreferences(); Settle();
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
     Check(Find(window.contentView.superview,@"FinderiumSidebarHeaderCorner")==nil,@"Stopping left the sidebar corner behind");
     [window close];
-    NSLog(@"PASS: native sidebar unchanged, non-interactive corner, collapse/restore, alternative switching");
+    NSLog(@"PASS: stable native layout, continuous header, unchanged sidebar, alternative switching");
 }
 
 static void SetFullscreen(NSWindow *window, BOOL enabled) {

@@ -535,7 +535,10 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
             }
         }
         NSRect world=[owner convertRect:panel toView:nil];
-        world=NSIntersectionRect(world,paintRegion);
+        // Header materials span the whole window, just as in the stable native
+        // layout. Only file-area surfaces are clipped at the sidebar boundary.
+        if (owner==window.contentView || [owner isDescendantOf:window.contentView])
+            world=NSIntersectionRect(world,paintRegion);
         panel=NSIsEmptyRect(world) ? NSZeroRect : [owner convertRect:world fromView:nil];
         surface.autoresizingMask = NSViewNotSizable;
         surface.frame = panel;

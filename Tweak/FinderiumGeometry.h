@@ -5,7 +5,7 @@ FOUNDATION_EXPORT NSString *const FIFinderiumPreferencesSuite;
 // All values are AppKit points. Density is independent of palette and tab shape.
 typedef struct {
     CGFloat tabBarHeight, toolbarHeight, tabHeight, tabTopInset;
-    CGFloat upperRadius, shoulderRadius, tabPadding, iconTitleGap, sidebarHeaderRadius;
+    CGFloat upperRadius, shoulderRadius, tabPadding, iconTitleGap;
     CGFloat folderIconSize, tabFontSize, closeSymbolSize, closeHitSize;
     CGFloat addButtonSize, addSymbolSize, controlHeight, controlRadius;
     CGFloat toolbarPadding, groupSpacing, toolbarIconSize, titleFontSize, searchFontSize;
@@ -18,7 +18,7 @@ static inline FIInterfaceGeometry FIGeometry(void) {
     else if ([density isEqual:@"comfortable"]) { tabs = 46; toolbar = 56; }
     return (FIInterfaceGeometry){
         .tabBarHeight=tabs, .toolbarHeight=toolbar, .tabHeight=tabs-6, .tabTopInset=6,
-        .upperRadius=13, .shoulderRadius=9, .tabPadding=14, .iconTitleGap=8, .sidebarHeaderRadius=10,
+        .upperRadius=13, .shoulderRadius=9, .tabPadding=14, .iconTitleGap=8,
         .folderIconSize=16, .tabFontSize=13, .closeSymbolSize=11, .closeHitSize=24,
         .addButtonSize=28, .addSymbolSize=14, .controlHeight=32, .controlRadius=16,
         .toolbarPadding=12, .groupSpacing=9, .toolbarIconSize=18, .titleFontSize=14, .searchFontSize=13

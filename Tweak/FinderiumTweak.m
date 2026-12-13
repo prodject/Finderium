@@ -412,24 +412,6 @@ static NSSet<NSView *> *FISidebarRoots(NSWindow *window) {
     return roots;
 }
 
-// Only the central header is ours. Full-height Finder sidebars retain their
-// original safe area, scroll position, material and input region.
-static NSRect FIHeaderContentBounds(NSWindow *window, NSView *owner, NSRect bounds) {
-    CGFloat left=NSMinX(bounds), right=NSMaxX(bounds);
-    for (NSView *sidebar in FISidebarRoots(window)) {
-        if (sidebar.window!=window || sidebar.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(sidebar.visibleRect) || NSWidth(sidebar.bounds)<=0) continue;
-        NSRect native=[sidebar convertRect:sidebar.bounds toView:nil];
-        NSRect screen=[window convertRectToScreen:native];
-        NSRect host=[owner.window convertRectFromScreen:screen];
-        NSRect local=[owner convertRect:host fromView:nil];
-        if (NSMinX(native)<=NSMinX(window.contentLayoutRect)+1) left=MAX(left,NSMaxX(local));
-        else if (NSMinX(native)>NSWidth(window.frame)/2) right=MIN(right,NSMinX(local));
-    }
-    bounds.origin.x=MIN(NSMaxX(bounds),MAX(NSMinX(bounds),left));
-    bounds.size.width=MAX(0,right-NSMinX(bounds));
-    return bounds;
-}
-
 // Finder may wrap its file view in an intermediate document container.
 static BOOL FIContainsFileView(NSView *document) {
     if (!document) return NO;
@@ -597,7 +579,6 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
             else world.size.height=MAX(0,MIN(NSMaxY(world),boundary)-NSMinY(world));
             panel = [owner convertRect:world fromView:nil];
         }
-        if ([role isEqual:@"Toolbar"]) panel=FIHeaderContentBounds(window,owner,panel);
         surface.frame = panel;
         surface.autoresizingMask = NSViewNotSizable;
         surface.hidden = NSIsEmptyRect(panel);
@@ -749,26 +730,6 @@ void FIDrawToolbarSurface(NSView *view) {
 - (BOOL)isAccessibilityElement { return NO; }
 @end
 
-// A small non-interactive corner softens the material junction. The native
-// sidebar, its scroll view, safe area and selection remain untouched.
-@interface FinderiumSidebarHeaderCorner : FinderiumToolbarBackdrop
-@end
-@implementation FinderiumSidebarHeaderCorner
-- (void)drawRect:(NSRect)dirtyRect {
-    CGFloat w=NSWidth(self.bounds), h=NSHeight(self.bounds), k=.5522847498307936;
-    NSBezierPath *corner=[NSBezierPath bezierPath];
-    [corner moveToPoint:NSMakePoint(0,h)];
-    [corner lineToPoint:NSMakePoint(w,h)];
-    [corner lineToPoint:NSMakePoint(w,0)];
-    [corner curveToPoint:NSMakePoint(0,h) controlPoint1:NSMakePoint(w,h*k) controlPoint2:NSMakePoint(w*k,h)];
-    [corner closePath];
-    [NSGraphicsContext saveGraphicsState];
-    [corner addClip];
-    [super drawRect:dirtyRect];
-    [NSGraphicsContext restoreGraphicsState];
-}
-@end
-
 @interface FinderiumToolbarSpace : NSView
 @property (nonatomic, weak) NSView *nativeToolbar;
 @end
@@ -810,7 +771,6 @@ void FIDrawToolbarSurface(NSView *view) {
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBand;
-@property (nonatomic, strong) FinderiumSidebarHeaderCorner *sidebarCorner;
 @property (nonatomic) BOOL originalToolbarClipping;
 @property (nonatomic) BOOL savedToolbarClipping;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
@@ -863,8 +823,6 @@ static void FIRestoreHeaderGeometry(FinderiumWindowChrome *chrome) {
     NSUInteger index=[chrome.window.titlebarAccessoryViewControllers indexOfObjectIdenticalTo:chrome.toolbarSpace];
     if (index!=NSNotFound) [chrome.window removeTitlebarAccessoryViewControllerAtIndex:index];
     chrome.toolbarSpace=nil;
-    [chrome.sidebarCorner removeFromSuperview];
-    chrome.sidebarCorner=nil;
     if (chrome.trafficContainer) chrome.trafficContainer.clipsToBounds=chrome.trafficContainerClipping;
     chrome.trafficContainer=nil;
     for (NSControl *control in chrome.controlHeightConstraints) [chrome.controlHeightConstraints objectForKey:control].active=NO;
@@ -974,23 +932,13 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
         [toolbar.superview addSubview:chrome.toolbarBand positioned:NSWindowBelow relativeTo:toolbar];
     NSRect header=[toolbar.superview convertRect:toolbar.superview.bounds toView:nil];
     NSRect band=NSMakeRect(NSMinX(header),NSMaxY(header)-geometry.tabBarHeight-geometry.toolbarHeight,NSWidth(header),geometry.toolbarHeight);
-    chrome.toolbarBand.frame=FIHeaderContentBounds(window,toolbar.superview,[toolbar.superview convertRect:band fromView:nil]);
+    chrome.toolbarBand.frame=[toolbar.superview convertRect:band fromView:nil];
     chrome.toolbarBand.autoresizingMask=NSViewWidthSizable | (toolbar.superview.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
     chrome.toolbarBand.needsDisplay=YES;
-    NSRect central=[toolbar.superview convertRect:chrome.toolbarBand.frame toView:nil];
-    CGFloat radius=geometry.sidebarHeaderRadius;
-    if (!chrome.sidebarCorner) chrome.sidebarCorner=[[FinderiumSidebarHeaderCorner alloc] initWithFrame:NSZeroRect];
-    if (chrome.sidebarCorner.superview!=toolbar.superview)
-        [toolbar.superview addSubview:chrome.sidebarCorner positioned:NSWindowBelow relativeTo:toolbar];
-    chrome.sidebarCorner.hidden=NSMinX(central)-NSMinX(header)<radius || NSIsEmptyRect(central);
-    NSRect corner=NSMakeRect(NSMinX(central)-radius,NSMaxY(central)-radius,radius,radius);
-    chrome.sidebarCorner.frame=[toolbar.superview convertRect:corner fromView:nil];
-    chrome.sidebarCorner.autoresizingMask=toolbar.superview.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
-    chrome.sidebarCorner.needsDisplay=YES;
     NSRect backdrop=chrome.toolbarBackdrop.frame;
     backdrop.origin.y=toolbar.bounds.origin.y;
     backdrop.size.height=NSHeight(toolbar.bounds);
-    chrome.toolbarBackdrop.frame=FIHeaderContentBounds(window,toolbar,backdrop);
+    chrome.toolbarBackdrop.frame=backdrop;
     NSRect tabFrame=[chrome.strip convertRect:chrome.strip.bounds toView:nil];
     FICenterTrafficLights(window,chrome,tabFrame);
     if (metricsChanged) {
@@ -1513,7 +1461,7 @@ void FIAttachTabStrip(NSWindow *window) {
         if (chrome.toolbarBackdrop.superview != view)
             [view addSubview:chrome.toolbarBackdrop positioned:NSWindowBelow relativeTo:nil];
         NSRect panel = view.bounds;
-        chrome.toolbarBackdrop.frame = FIHeaderContentBounds(window,view,panel);
+        chrome.toolbarBackdrop.frame = panel;
         chrome.toolbarBackdrop.hidden = NSIsEmptyRect(panel);
     }
     [window.contentView.superview layoutSubtreeIfNeeded];

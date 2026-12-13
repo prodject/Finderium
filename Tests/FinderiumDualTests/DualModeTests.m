@@ -250,7 +250,8 @@ int main(void) {
                     }
                     if (([name isEqual:@"FinderiumAlternativeDesignSurface"] || [name isEqual:@"FinderiumAlternativeWindowGlass"] ) && !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.bounds)) {
                         NSRect paint=[view convertRect:view.bounds toView:nil];
-                        Check(NSMinX(paint)>=NSMaxX(leftColumn)-.5 && NSMaxX(paint)<=NSMinX(rightColumn)+.5,@"Dual Mode central paint overlaps a native sidebar column");
+                        if (view.superview==host.contentView || [view.superview isDescendantOf:host.contentView])
+                            Check(NSMinX(paint)>=NSMaxX(leftColumn)-.5 && NSMaxX(paint)<=NSMinX(rightColumn)+.5,@"Dual Mode file-area paint overlaps a native sidebar column");
                     }
                     [paintViews addObjectsFromArray:view.subviews];
                 }
