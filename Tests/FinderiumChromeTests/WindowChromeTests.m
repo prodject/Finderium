@@ -404,7 +404,7 @@ static void TestSidebarHeaderRegression(NSString *output) {
     for (NSView *child in sidebar.subviews) if ([child.identifier isEqualToString:@"sidebarUnadjustedRow"]) nativeRow=child;
     Check(nativeRow!=nil,@"Native sidebar fixture missing");
     NSRect originalRow=nativeRow.frame;
-    for (NSString *theme in @[@"chromium",@"glacier"]) for (NSNumber *alternative in @[@NO,@YES,@NO]) {
+    for (NSString *theme in @[@"chromium",@"classicLightRU",@"glacier"]) for (NSNumber *alternative in @[@NO,@YES,@NO]) {
         CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)theme,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
         CFPreferencesSetAppValue(CFSTR("tabDesign"),(__bridge CFStringRef)theme,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
         SetFlag(@"alternativeAppearanceEnabled",alternative.boolValue);
@@ -415,6 +415,12 @@ static void TestSidebarHeaderRegression(NSString *output) {
         Check(NSEqualRects(nativeRow.frame,originalRow),@"Header moved the native sidebar row");
         Check(sidebar.additionalSafeAreaInsets.top==0 && split.splitViewItems.firstObject.allowsFullHeightLayout,@"Header changed native sidebar layout");
         NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
+        NSView *corner=Find(FINativeToolbarView(window).superview,@"FinderiumSidebarHeaderCorner");
+        Check(corner && !corner.isHidden && [corner hitTest:NSMakePoint(2,2)]==nil,@"Sidebar corner intercepts native input or is missing");
+        NSRect cap=[corner convertRect:corner.bounds toView:nil];
+        NSRect row=[nativeRow convertRect:nativeRow.bounds toView:nil];
+        Check(!NSIntersectsRect(cap,row),@"Sidebar corner covers native content");
+        Check(fabs(NSMaxX(cap)-NSMaxX(column))<.5,@"Sidebar corner does not follow the divider");
         NSMutableArray<NSView *> *views=[NSMutableArray arrayWithObject:FINativeToolbarView(window).superview];
         while (views.count) {
             NSView *view=views.lastObject; [views removeLastObject];
@@ -429,9 +435,15 @@ static void TestSidebarHeaderRegression(NSString *output) {
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
         Snapshot(window,[NSString stringWithFormat:@"sidebar-%@-alternative-%d.png",theme,alternative.boolValue],output);
     }
+    split.splitViewItems.firstObject.collapsed=YES;
+    FIApplyPreferences(); Settle();
+    Check(Find(FINativeToolbarView(window).superview,@"FinderiumSidebarHeaderCorner").isHidden,@"Collapsed sidebar left a floating corner");
+    split.splitViewItems.firstObject.collapsed=NO;
+    FIApplyPreferences(); Settle();
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
+    Check(Find(window.contentView.superview,@"FinderiumSidebarHeaderCorner")==nil,@"Stopping left the sidebar corner behind");
     [window close];
-    NSLog(@"PASS: native sidebar unchanged, central header clipping, Chromium/Glacier alternative switching");
+    NSLog(@"PASS: native sidebar unchanged, non-interactive corner, collapse/restore, alternative switching");
 }
 
 static void SetFullscreen(NSWindow *window, BOOL enabled) {

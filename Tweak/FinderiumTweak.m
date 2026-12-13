@@ -749,6 +749,26 @@ void FIDrawToolbarSurface(NSView *view) {
 - (BOOL)isAccessibilityElement { return NO; }
 @end
 
+// A small non-interactive corner softens the material junction. The native
+// sidebar, its scroll view, safe area and selection remain untouched.
+@interface FinderiumSidebarHeaderCorner : FinderiumToolbarBackdrop
+@end
+@implementation FinderiumSidebarHeaderCorner
+- (void)drawRect:(NSRect)dirtyRect {
+    CGFloat w=NSWidth(self.bounds), h=NSHeight(self.bounds), k=.5522847498307936;
+    NSBezierPath *corner=[NSBezierPath bezierPath];
+    [corner moveToPoint:NSMakePoint(0,h)];
+    [corner lineToPoint:NSMakePoint(w,h)];
+    [corner lineToPoint:NSMakePoint(w,0)];
+    [corner curveToPoint:NSMakePoint(0,h) controlPoint1:NSMakePoint(w,h*k) controlPoint2:NSMakePoint(w*k,h)];
+    [corner closePath];
+    [NSGraphicsContext saveGraphicsState];
+    [corner addClip];
+    [super drawRect:dirtyRect];
+    [NSGraphicsContext restoreGraphicsState];
+}
+@end
+
 @interface FinderiumToolbarSpace : NSView
 @property (nonatomic, weak) NSView *nativeToolbar;
 @end
@@ -790,6 +810,7 @@ void FIDrawToolbarSurface(NSView *view) {
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBand;
+@property (nonatomic, strong) FinderiumSidebarHeaderCorner *sidebarCorner;
 @property (nonatomic) BOOL originalToolbarClipping;
 @property (nonatomic) BOOL savedToolbarClipping;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
@@ -842,6 +863,8 @@ static void FIRestoreHeaderGeometry(FinderiumWindowChrome *chrome) {
     NSUInteger index=[chrome.window.titlebarAccessoryViewControllers indexOfObjectIdenticalTo:chrome.toolbarSpace];
     if (index!=NSNotFound) [chrome.window removeTitlebarAccessoryViewControllerAtIndex:index];
     chrome.toolbarSpace=nil;
+    [chrome.sidebarCorner removeFromSuperview];
+    chrome.sidebarCorner=nil;
     if (chrome.trafficContainer) chrome.trafficContainer.clipsToBounds=chrome.trafficContainerClipping;
     chrome.trafficContainer=nil;
     for (NSControl *control in chrome.controlHeightConstraints) [chrome.controlHeightConstraints objectForKey:control].active=NO;
@@ -954,6 +977,16 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     chrome.toolbarBand.frame=FIHeaderContentBounds(window,toolbar.superview,[toolbar.superview convertRect:band fromView:nil]);
     chrome.toolbarBand.autoresizingMask=NSViewWidthSizable | (toolbar.superview.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
     chrome.toolbarBand.needsDisplay=YES;
+    NSRect central=[toolbar.superview convertRect:chrome.toolbarBand.frame toView:nil];
+    CGFloat radius=geometry.sidebarHeaderRadius;
+    if (!chrome.sidebarCorner) chrome.sidebarCorner=[[FinderiumSidebarHeaderCorner alloc] initWithFrame:NSZeroRect];
+    if (chrome.sidebarCorner.superview!=toolbar.superview)
+        [toolbar.superview addSubview:chrome.sidebarCorner positioned:NSWindowBelow relativeTo:toolbar];
+    chrome.sidebarCorner.hidden=NSMinX(central)-NSMinX(header)<radius || NSIsEmptyRect(central);
+    NSRect corner=NSMakeRect(NSMinX(central)-radius,NSMaxY(central)-radius,radius,radius);
+    chrome.sidebarCorner.frame=[toolbar.superview convertRect:corner fromView:nil];
+    chrome.sidebarCorner.autoresizingMask=toolbar.superview.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
+    chrome.sidebarCorner.needsDisplay=YES;
     NSRect backdrop=chrome.toolbarBackdrop.frame;
     backdrop.origin.y=toolbar.bounds.origin.y;
     backdrop.size.height=NSHeight(toolbar.bounds);
