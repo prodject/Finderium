@@ -299,12 +299,12 @@ static void VerifyGeometry(NSWindow *window) {
     NSButton *zoom=[window standardWindowButton:NSWindowZoomButton];
     NSRect traffic=[zoom convertRect:zoom.bounds toView:nil];
     CGFloat leading=NSMaxX(traffic)+FIGeometry().trafficTabGap;
-    if (FIAlternativeAppearance() && [window.contentViewController isKindOfClass:NSSplitViewController.class]) {
+    if ([window.contentViewController isKindOfClass:NSSplitViewController.class]) {
         NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
         for (NSSplitViewItem *item in split.splitViewItems) {
             if (item.behavior!=NSSplitViewItemBehaviorSidebar || item.isCollapsed || item.viewController.view.isHiddenOrHasHiddenAncestor) continue;
             NSRect column=[item.viewController.view convertRect:item.viewController.view.bounds toView:nil];
-            if (NSMinX(column)<=NSMinX(window.contentLayoutRect)+1) leading=MAX(leading,NSMaxX(column));
+            if (NSMinX(column)<=NSMinX(window.contentLayoutRect)+1) leading=MAX(leading,NSMaxX(column)-FIGeometry().tabBarHeight);
         }
     }
     if (!zoom.isHiddenOrHasHiddenAncestor) {
@@ -1209,7 +1209,7 @@ int main(int argc, const char *argv[]) {
                 NSButton *zoom=[host standardWindowButton:NSWindowZoomButton];
                 NSRect lights=[zoom convertRect:zoom.bounds toView:nil];
                 NSRect column=[sidebar convertRect:sidebar.bounds toView:nil];
-                Check(fabs(NSMinX(rail)-MAX(NSMaxX(lights)+FIGeometry().trafficTabGap,NSMaxX(column)))<1,@"Alternative rail does not retain its native sidebar boundary");
+                Check(fabs(NSMinX(rail)-MAX(NSMaxX(lights)+FIGeometry().trafficTabGap,NSMaxX(column)-FIGeometry().tabBarHeight))<1,@"Alternative rail does not retain its native sidebar boundary");
                 Check(Find(host.contentView.superview,@"FinderiumDesignSurface")==nil,@"Modern and alternative surfaces are active together");
                 BOOL custom=![design isEqual:@"chromium"];
                 Check((Find(host.contentView.superview,@"FinderiumAlternativeDesignSurface")!=nil)==custom,@"Historical tint was not installed");

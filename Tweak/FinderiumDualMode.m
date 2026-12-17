@@ -70,6 +70,13 @@ static void FIBrowserInsets(id object, SEL selector, NSEdgeInsets insets) {
     if (original) ((void (*)(id, SEL, NSEdgeInsets))original)(object, selector, insets);
 }
 
+@interface FinderiumDualSplitView : NSSplitView
+@end
+@implementation FinderiumDualSplitView
+- (NSView *)hitTest:(NSPoint)point { return self.alphaValue==0 ? nil : [super hitTest:point]; }
+- (NSArray *)accessibilityChildren { return self.alphaValue==0 ? @[] : [super accessibilityChildren]; }
+@end
+
 @interface FinderiumPaneView : NSView
 @property (nonatomic, weak) NSView *body;
 @end
@@ -133,6 +140,7 @@ static void FIBrowserInsets(id object, SEL selector, NSEdgeInsets insets) {
 @property (nonatomic) NSUInteger secondIndex;
 @property (nonatomic) BOOL activeRight;
 @property (nonatomic) BOOL restoring;
+@property (nonatomic, strong) NSLayoutConstraint *topConstraint;
 @end
 @implementation FinderiumDualPair
 - (CGFloat)splitView:(NSSplitView *)split constrainMinCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)index {
@@ -170,6 +178,11 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     return FIIsFolderWindow(neighbor) && !FIPairForSource(neighbor) ? neighbor : nil;
 }
 + (BOOL)isDualForWindow:(NSWindow *)window { return [FIPairs() objectForKey:window] != nil; }
++ (NSView *)browserRootForWindow:(NSWindow *)window {
+    FinderiumDualPair *pair=[FIPairs() objectForKey:window];
+    return pair.split ?: window.contentView;
+}
+
 + (NSString *)layoutReportForWindow:(NSWindow *)window {
     FinderiumDualPair *pair = [FIPairs() objectForKey:window];
     if (!pair) return @"single";
@@ -185,6 +198,18 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
 + (BOOL)isBorrowedWindow:(NSWindow *)window {
     FinderiumDualPair *pair = FIPairForSource(window);
     return pair && pair.second == window;
+}
++ (BOOL)redirectPresentationForBorrowedWindow:(NSWindow *)window {
+    FinderiumDualPair *pair = FIPairForSource(window);
+    if (!pair || pair.restoring || pair.second != window || !pair.host) return NO;
+    // Finder's folder-open path presents the container's original window.
+    // Its browser lives in our right pane; presenting that empty window would
+    // hide the real split and expose Finder's orphaned native header.
+    pair.host.tabGroup.selectedWindow = pair.host;
+    [pair.host makeKeyAndOrderFront:nil];
+    [self activatePair:pair right:YES focus:YES];
+    FIAttachTabStrip(pair.host);
+    return YES;
 }
 
 + (FinderiumBorrowedPane *)preparePane:(NSWindow *)window {
@@ -341,7 +366,7 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     pair.right = right;
     pair.secondIndex = [host.tabGroup.windows indexOfObjectIdenticalTo:second];
     NSView *root = host.contentView;
-    NSSplitView *split = [[NSSplitView alloc] initWithFrame:host.contentLayoutRect];
+    NSSplitView *split = [[FinderiumDualSplitView alloc] initWithFrame:host.contentLayoutRect];
     split.vertical = YES;
     split.dividerStyle = NSSplitViewDividerStyleThin;
     split.translatesAutoresizingMaskIntoConstraints = NO;
@@ -357,20 +382,24 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
         // Mirror only the native split geometry. Folder names, lists and
         // sidebar contents retain their normal text and control direction.
         right.sidebarController.splitView.userInterfaceLayoutDirection = NSUserInterfaceLayoutDirectionRightToLeft;
-        [root addSubview:split];
+        // Keep Finder's toolbar attached. Removing it changes the template
+        // used for later tabs and AppKit's shared tab-group header layout.
+        // Only our owned split is placed above the native header surface.
+        [root.superview addSubview:split positioned:NSWindowAbove relativeTo:nil];
         [split addArrangedSubview:left.view];
         [split addArrangedSubview:right.view];
         NSLayoutGuide *guide = host.contentLayoutGuide;
+        pair.topConstraint=[split.topAnchor constraintEqualToAnchor:root.topAnchor constant:FIGeometry().tabBarHeight];
         pair.constraints = @[
             [split.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
             [split.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
-            [split.topAnchor constraintEqualToAnchor:guide.topAnchor],
+            pair.topConstraint,
             [split.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor]
         ];
         [NSLayoutConstraint activateConstraints:pair.constraints];
         [host.tabGroup removeWindow:second];
         [second orderOut:nil];
-        [root layoutSubtreeIfNeeded];
+        [root.superview layoutSubtreeIfNeeded];
         [split setPosition:NSWidth(split.bounds) / 2 ofDividerAtIndex:0];
         __weak FinderiumDualPair *weakPair = pair;
         pair.mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
@@ -385,7 +414,7 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
             }];
         [self activatePair:pair right:NO focus:YES];
         FIAttachTabStrip(host);
-        [root layoutSubtreeIfNeeded];
+        [root.superview layoutSubtreeIfNeeded];
         return YES;
     } @catch (NSException *exception) {
         NSLog(@"[Finderium] Dual Mode cancelled: %@", exception.reason);
@@ -460,12 +489,21 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
 + (void)refreshAll {
     for (NSWindow *host in FIPairs()) {
         FinderiumDualPair *pair = [FIPairs() objectForKey:host];
+        pair.left.title = pair.left.source.title.length ? pair.left.source.title : @"Finder";
+        pair.right.title = pair.right.source.title.length ? pair.right.source.title : @"Finder";
+        FinderiumTabStrip *strip=FIWindowTabStrip(host);
+        if (strip) {
+            NSRect rail=[strip convertRect:strip.bounds toView:nil];
+            if (strip.window!=host) rail=[host convertRectFromScreen:[strip.window convertRectToScreen:rail]];
+            NSRect content=[host.contentView convertRect:host.contentView.bounds toView:nil];
+            pair.topConstraint.constant=NSMaxY(content)-NSMinY(rail);
+        }
         pair.left.barHeight.constant=FIGeometry().toolbarHeight;
         pair.right.barHeight.constant=FIGeometry().toolbarHeight;
         [pair.left.bar refresh];
         [pair.right.bar refresh];
         [pair.split setNeedsLayout:YES];
-        [host.contentView layoutSubtreeIfNeeded];
+        [host.contentView.superview layoutSubtreeIfNeeded];
     }
 }
 + (void)restoreAll {

@@ -67,6 +67,7 @@ NSView *_Nullable FINativeToolbarView(NSWindow *window);
 void FIApplyToolbarIconScale(NSView *root, CGFloat scale);
 void FIApplyPreferences(void);
 void FIDrawToolbarSurface(NSView *view);
+void FIDrawSidebarSurface(NSView *view, NSString *theme);
 BOOL FIFlag(NSString *key, BOOL fallback);
 BOOL FIIsFolderWindow(NSWindow *window);
 NSWindow *_Nullable FIActiveFolderWindow(void);
@@ -88,8 +89,10 @@ FinderiumTabStrip *_Nullable FIWindowTabStrip(NSWindow *window);
 
 @interface FinderiumDualMode : NSObject
 + (BOOL)isDualForWindow:(NSWindow *)window;
++ (NSView *)browserRootForWindow:(NSWindow *)window;
 + (NSArray<NSString *> *)pairedTabTitlesForWindow:(NSWindow *)window;
 + (BOOL)isBorrowedWindow:(NSWindow *)window;
++ (BOOL)redirectPresentationForBorrowedWindow:(NSWindow *)window;
 + (void)activatePaneForSourceWindow:(NSWindow *)window;
 + (void)restoreForClosingWindow:(NSWindow *)window;
 + (NSString *)layoutReportForWindow:(NSWindow *)window;

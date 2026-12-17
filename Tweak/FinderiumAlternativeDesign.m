@@ -192,16 +192,7 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
-    CGFloat alpha=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? 0 : .35;
-    if (FIPaletteHasRole(self.theme,@"Sidebar bottom")) {
-        NSGradient *gradient = [[NSGradient alloc] initWithStartingColor:[FIPaletteColor(self.theme,@"Sidebar") colorWithAlphaComponent:alpha]
-            endingColor:[FIPaletteColor(self.theme,@"Sidebar bottom") colorWithAlphaComponent:alpha]];
-        [gradient drawInRect:self.bounds angle:self.isFlipped ? 90 : -90]; return;
-    }
-    NSArray<NSColor *> *palette=FIThemePalette(self.theme);
-    NSColor *color=[palette[0] blendedColorWithFraction:.25 ofColor:palette[1]];
-    [[color colorWithAlphaComponent:alpha] setFill];
-    NSRectFill(self.bounds);
+    FIDrawSidebarSurface(self,self.theme);
 }
 @end
 
@@ -225,7 +216,7 @@ static NSSet<NSView *> *FIAlternativeSidebarRoots(NSWindow *window) {
     NSMutableArray<NSViewController *> *controllers = [NSMutableArray array];
     if (window.contentViewController) [controllers addObject:window.contentViewController];
     NSMutableArray<NSView *> *views = [NSMutableArray array];
-    if (window.contentView) [views addObject:window.contentView];
+    if (window.contentView) [views addObject:[FinderiumDualMode browserRootForWindow:window]];
     while (views.count) {
         NSView *view = views.lastObject;
         [views removeLastObject];
@@ -387,7 +378,7 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
         }
         // Transparent file-list backgrounds expose the material below the real
         // Finder views. Preserve every touched property for Chromium/Stop.
-        if ([view isDescendantOf:window.contentView]) {
+        if ([view isDescendantOf:[FinderiumDualMode browserRootForWindow:window]]) {
             NSDictionary *saved = [state.backgrounds objectForKey:view];
             if ([view isKindOfClass:NSTableView.class]) {
                 NSTableView *table = (NSTableView *)view;

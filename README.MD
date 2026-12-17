@@ -20,7 +20,7 @@ Finderium extends the real Finder window. Folder views, navigation, selections, 
 
 ### Dual Mode
 
-Combine two neighboring Finder tabs into one tab with two independent folder panes. Each pane retains its native folder view, selection, navigation, and view mode. Resize the divider, click a pane or use a shortcut to switch focus, and split the pair back into ordinary tabs when finished. The right pane places its sidebar at the outer edge.
+Combine two neighboring Finder tabs into one tab with two independent folder panes. Each pane retains its native folder view, selection, navigation, and view mode. Resize the divider, click a pane or use a shortcut to switch focus, and split the pair back into ordinary tabs when finished. The right pane places its sidebar at the outer edge. The native toolbar stays attached to its window while the pane controls cover its row. Each pane has its own glass control groups, native navigation actions and search. Switching tabs restores the native toolbar presentation without changing Finder’s toolbar/sidebar configuration.
 
 ### Cut and paste
 

@@ -40,7 +40,7 @@ void FIRefreshCutAppearance(void) {
     for (NSWindow *window in NSApp.windows) {
         if (!window.isVisible || !FIIsFolderWindow(window) || !window.contentView) continue;
         if (window.tabGroup.windows.count > 1 && window.tabGroup.selectedWindow != window) continue;
-        NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:window.contentView];
+        NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:[FinderiumDualMode browserRootForWindow:window]];
         while (views.count) {
             NSView *view = views.lastObject;
             [views removeLastObject];

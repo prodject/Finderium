@@ -278,6 +278,36 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
     return YES;
 }
 
+void FIDrawSidebarSurface(NSView *view, NSString *theme) {
+    NSColor *base=FIWindowPalette(view.window,theme,@"Sidebar");
+    BOOL reduced=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    BOOL contrast=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+    CGFloat alpha=reduced || contrast ? 1 : FIPaletteIsFlat(theme) ? 1 : .40;
+    NSColor *top=[base blendedColorWithFraction:contrast ? 0 : .055 ofColor:NSColor.whiteColor];
+    NSColor *bottom=FIPaletteHasRole(theme,@"Sidebar bottom") ? FIPaletteColor(theme,@"Sidebar bottom") :
+        [base blendedColorWithFraction:contrast ? 0 : .055 ofColor:NSColor.blackColor];
+    NSGradient *depth=[[NSGradient alloc] initWithStartingColor:[top colorWithAlphaComponent:alpha]
+        endingColor:[bottom colorWithAlphaComponent:alpha]];
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(view.bounds);
+    NSPoint topPoint=[view convertPoint:NSMakePoint(0,NSHeight(view.window.frame)) fromView:nil];
+    NSPoint bottomPoint=[view convertPoint:NSZeroPoint fromView:nil];
+    [depth drawFromPoint:topPoint toPoint:bottomPoint
+        options:NSGradientDrawsBeforeStartingLocation|NSGradientDrawsAfterEndingLocation];
+    if (!contrast) {
+        NSGradient *sheen=[[NSGradient alloc] initWithColorsAndLocations:
+            [NSColor.whiteColor colorWithAlphaComponent:.045],0.0,NSColor.clearColor,.65,
+            [NSColor.blackColor colorWithAlphaComponent:.045],1.0,nil];
+        FinderiumTabStrip *strip=FIWindowTabStrip(view.window);
+        NSRect rail=strip ? [strip convertRect:strip.bounds toView:nil] : NSZeroRect;
+        CGFloat width=strip ? NSMinX(rail)+FIGeometry().tabBarHeight : NSWidth(view.bounds);
+        [sheen drawFromPoint:[view convertPoint:NSZeroPoint fromView:nil]
+            toPoint:[view convertPoint:NSMakePoint(width,0) fromView:nil]
+            options:NSGradientDrawsBeforeStartingLocation|NSGradientDrawsAfterEndingLocation];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 // Paint materials under native controls, never tint text with a window overlay.
 @interface FinderiumDesignTint : NSView
 @property (nonatomic, copy) NSString *theme;
@@ -304,12 +334,7 @@ static BOOL FIStepTab(NSWindow *window, NSInteger step) {
         return;
     }
     if ([self.role isEqual:@"Content"]) color=[color colorWithAlphaComponent:FIBackgroundOpacity()];
-    if (self.sidebar && FIPaletteHasRole(self.theme,@"Sidebar bottom")) {
-        NSGradient *gradient = [[NSGradient alloc] initWithStartingColor:[color colorWithAlphaComponent:.16]
-            endingColor:[FIPaletteColor(self.theme,@"Sidebar bottom") colorWithAlphaComponent:.16]];
-        [gradient drawInRect:self.bounds angle:self.isFlipped ? 90 : -90]; return;
-    }
-    if (self.sidebar && !FIPaletteIsFlat(self.theme)) color = [color colorWithAlphaComponent:.16];
+    if (self.sidebar) { FIDrawSidebarSurface(self,self.theme); return; }
     [color setFill];
     NSRectFill(self.bounds);
 }
@@ -387,7 +412,7 @@ static NSSet<NSView *> *FISidebarRoots(NSWindow *window) {
     NSMutableArray<NSViewController *> *controllers = [NSMutableArray array];
     if (window.contentViewController) [controllers addObject:window.contentViewController];
     NSMutableArray<NSView *> *views = [NSMutableArray array];
-    if (window.contentView) [views addObject:window.contentView];
+    if (window.contentView) [views addObject:[FinderiumDualMode browserRootForWindow:window]];
     while (views.count) {
         NSView *view = views.lastObject;
         [views removeLastObject];
@@ -504,6 +529,8 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
     if (!root) return;
     NSSet *sidebarRoots = FISidebarRoots(window);
     NSMapTable<NSView *, NSString *> *targets = [NSMapTable strongToStrongObjectsMapTable];
+    // Never insert a paint view into the owned NSSplitView: AppKit would
+    // size it as a third pane. File descendants are themed separately below.
     [targets setObject:@"Content" forKey:window.contentView];
     NSMutableArray *views = [NSMutableArray arrayWithObject:root];
     while (views.count) {
@@ -511,7 +538,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
         [views removeLastObject];
         if ([view isKindOfClass:FinderiumDesignSurface.class] || [view isKindOfClass:FinderiumFileSeparator.class]) continue;
         NSString *name = NSStringFromClass(view.class);
-        if ([name isEqual:@"FinderiumTrafficBackdrop"]) continue;
+        if ([name isEqual:@"FinderiumTrafficBackdrop"] || [name isEqual:@"FinderiumSidebarContour"]) continue;
         if ([name containsString:@"QuickLook"] || [name hasPrefix:@"QL"] || [name containsString:@"WebView"] || [view isKindOfClass:NSTextView.class]) continue;
         if ([sidebarRoots containsObject:view] || ([view isKindOfClass:NSVisualEffectView.class] && ((NSVisualEffectView *)view).material == NSVisualEffectMaterialSidebar)) {
             [targets setObject:@"Sidebar" forKey:view];
@@ -520,7 +547,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
         // Native materials, native glass controls, focus and selection are preserved.
         if ([name containsString:@"NSTitlebarView"]) [targets setObject:@"Tab strip" forKey:view];
         if ([name containsString:@"NSToolbarView"]) [targets setObject:@"Toolbar" forKey:view];
-        if ([view isDescendantOf:window.contentView]) {
+        if ([view isDescendantOf:[FinderiumDualMode browserRootForWindow:window]]) {
             NSDictionary *saved = [state.backgrounds objectForKey:view];
             if ([view isKindOfClass:NSTableView.class]) {
                 NSTableView *table = (NSTableView *)view;
@@ -672,7 +699,7 @@ static void FIApplyDetailedPalette(NSWindow *window) {
         // Sibling backgrounds also interfere with native group layout and can
         // cover individual symbols. Theme the toolbar surface, not its controls.
         if ([name containsString:@"NSToolbarView"] || [name isEqual:@"FinderiumChromeBar"]) continue;
-        if ([view isKindOfClass:NSControl.class] && ![view isDescendantOf:window.contentView]) continue;
+        if ([view isKindOfClass:NSControl.class] && ![view isDescendantOf:[FinderiumDualMode browserRootForWindow:window]]) continue;
         if ([name containsString:@"QuickLook"] || [name hasPrefix:@"QL"] || [name containsString:@"WebView"] ||
             [view isKindOfClass:NSTextView.class] || [view isKindOfClass:NSSearchField.class]) continue;
         if ([view isKindOfClass:NSTableView.class]) {
@@ -769,24 +796,72 @@ void FIDrawToolbarSurface(NSView *view) {
 }
 @end
 
+// A single flowing sidebar shoulder replaces the rectangular traffic-light
+// patch. Keep the curve in points so every density and palette shares it.
+static NSBezierPath *FITrafficShoulder(NSRect bounds) {
+    CGFloat w=NSWidth(bounds), h=NSHeight(bounds);
+    CGFloat run=MIN(FIGeometry().trafficBlendWidth,MAX(0,w-100));
+    NSBezierPath *path=[NSBezierPath bezierPath];
+    [path moveToPoint:NSMakePoint(0,0)];
+    [path lineToPoint:NSMakePoint(0,h)];
+    [path lineToPoint:NSMakePoint(w-run,h)];
+    [path curveToPoint:NSMakePoint(w,0)
+        controlPoint1:NSMakePoint(w-run*.42,h)
+        controlPoint2:NSMakePoint(w-run*.58,0)];
+    [path closePath];
+    return path;
+}
+
 @interface FinderiumTrafficTint : NSView
 @end
 @implementation FinderiumTrafficTint
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-    NSString *theme=FIDesign(@"finderDesign");
-    NSColor *sidebar=FIWindowPalette(self.window,theme,@"Sidebar");
-    if (!FIPaletteIsFlat(theme)) sidebar=[sidebar colorWithAlphaComponent:.16];
-    [sidebar setFill]; NSRectFill(self.bounds);
-    NSColor *rail=FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip");
-    CGFloat width=MIN(NSWidth(self.bounds),FIGeometry().trafficBlendWidth);
-    NSRect transition=NSMakeRect(NSMaxX(self.bounds)-width,NSMinY(self.bounds),width,NSHeight(self.bounds));
-    NSGradient *blend=[[NSGradient alloc] initWithColorsAndLocations:
-        [rail colorWithAlphaComponent:0],0.0, [rail colorWithAlphaComponent:.15625],.25,
-        [rail colorWithAlphaComponent:.5],.5, [rail colorWithAlphaComponent:.84375],.75, rail,1.0,nil];
-    [blend drawInRect:transition angle:0];
+    [NSGraphicsContext saveGraphicsState];
+    [FITrafficShoulder(self.bounds) addClip];
+    FIDrawSidebarSurface(self,FIDesign(@"finderDesign"));
+    [NSGraphicsContext restoreGraphicsState];
+}
+@end
+
+// Paint only the empty upper-right shoulder and the shadow outside the
+// sidebar. Native rows, accessibility and hit testing remain in Finder.
+@interface FinderiumSidebarContour : NSView
+@end
+@implementation FinderiumSidebarContour
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (void)drawRect:(NSRect)dirtyRect {
+    CGFloat h=NSHeight(self.bounds), r=FIGeometry().tabBarHeight;
+    CGFloat k=.5522847498307936;
+    NSBezierPath *edge=[NSBezierPath bezierPath];
+    [edge moveToPoint:NSMakePoint(0,h)];
+    [edge curveToPoint:NSMakePoint(r,h-r)
+        controlPoint1:NSMakePoint(r*k,h) controlPoint2:NSMakePoint(r,h-r+r*k)];
+    [edge lineToPoint:NSMakePoint(r,0)];
+    NSBezierPath *cutout=[NSBezierPath bezierPath];
+    [cutout moveToPoint:NSMakePoint(0,h)];
+    [cutout lineToPoint:NSMakePoint(r,h)];
+    [cutout lineToPoint:NSMakePoint(r,h-r)];
+    [cutout curveToPoint:NSMakePoint(0,h)
+        controlPoint1:NSMakePoint(r,h-r+r*k) controlPoint2:NSMakePoint(r*k,h)];
+    [cutout closePath];
+    [NSGraphicsContext saveGraphicsState];
+    [cutout addClip]; FIDrawToolbarSurface(self);
+    [NSGraphicsContext restoreGraphicsState];
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+        [NSGraphicsContext saveGraphicsState];
+        NSShadow *shadow=[NSShadow new];
+        shadow.shadowColor=[NSColor.blackColor colorWithAlphaComponent:.24];
+        shadow.shadowBlurRadius=9; shadow.shadowOffset=NSMakeSize(3,-1);
+        [shadow set];
+        [[NSColor.blackColor colorWithAlphaComponent:.13] setStroke];
+        edge.lineWidth=1/MAX(1,self.window.backingScaleFactor); [edge stroke];
+        [NSGraphicsContext restoreGraphicsState];
+        [[NSColor.whiteColor colorWithAlphaComponent:.14] setStroke];
+        [edge stroke];
+    }
 }
 @end
 
@@ -799,6 +874,19 @@ void FIDrawToolbarSurface(NSView *view) {
 @interface FinderiumTrafficBackdrop : NSView
 @end
 @implementation FinderiumTrafficBackdrop
+- (void)drawRect:(NSRect)dirtyRect {
+    [FIWindowPalette(self.window,FIDesign(@"tabDesign"),@"Tab strip") setFill];
+    NSRectFill(self.bounds);
+}
+- (void)layout {
+    [super layout];
+    NSView *material=self.subviews.firstObject;
+    material.wantsLayer=YES;
+    CAShapeLayer *mask=[CAShapeLayer layer];
+    mask.frame=material.bounds;
+    mask.path=FITrafficShoulder(material.bounds).CGPath;
+    material.layer.mask=mask;
+}
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self=[super initWithFrame:frame])) {
         self.wantsLayer=YES;
@@ -849,6 +937,7 @@ void FIDrawToolbarSurface(NSView *view) {
 @property (nonatomic) BOOL originalToolbarClipping;
 @property (nonatomic) BOOL savedToolbarClipping;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
+@property (nonatomic, strong) FinderiumSidebarContour *sidebarContour;
 @property (nonatomic, strong) NSMapTable<NSView *, FinderiumSidebarInputBridge *> *sidebarInputBridges;
 @property (nonatomic, strong) NSMapTable<NSView *, NSNumber *> *sidebarTopInsets;
 @property (nonatomic, weak) NSView *trafficContainer;
@@ -879,6 +968,40 @@ static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ windows = [NSMapTable weakToStrongObjectsMapTable]; });
     return windows;
+}
+
+static void FIUpdateDualToolbarPresentation(void) {
+    static NSMapTable<NSView *, NSNumber *> *originalAlpha;
+    if (!originalAlpha) originalAlpha=[NSMapTable weakToStrongObjectsMapTable];
+    NSHashTable<NSView *> *suppressed=[NSHashTable weakObjectsHashTable];
+    for (NSWindow *window in FIWindowChromes()) {
+        FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
+        BOOL selected=!window.tabGroup.selectedWindow || window.tabGroup.selectedWindow==window;
+        BOOL dual=[FinderiumDualMode isDualForWindow:window];
+        if (dual) [FinderiumDualMode browserRootForWindow:window].alphaValue=selected ? 1 : 0;
+        if (chrome.attached && dual && selected && FIFlag(@"tabsEnabled",YES)) {
+            NSView *toolbar=FINativeToolbarView(window);
+            if (toolbar) [suppressed addObject:toolbar];
+            chrome.toolbarBand.hidden=YES;
+            chrome.toolbarBackdrop.hidden=YES;
+            chrome.folderTitle.hidden=YES;
+            chrome.sidebarContour.hidden=YES;
+        } else if (dual || !selected) {
+            chrome.toolbarBand.hidden=YES;
+            chrome.toolbarBackdrop.hidden=YES;
+            chrome.folderTitle.hidden=YES;
+            chrome.sidebarContour.hidden=YES;
+        } else chrome.sidebarContour.hidden=NO;
+    }
+    for (NSView *view in originalAlpha.keyEnumerator.allObjects) {
+        if ([suppressed containsObject:view]) continue;
+        view.alphaValue=[[originalAlpha objectForKey:view] doubleValue];
+        [originalAlpha removeObjectForKey:view];
+    }
+    for (NSView *view in suppressed) {
+        if (![originalAlpha objectForKey:view]) [originalAlpha setObject:@(view.alphaValue) forKey:view];
+        view.alphaValue=0;
+    }
 }
 
 FinderiumTabStrip *FIWindowTabStrip(NSWindow *window) {
@@ -923,6 +1046,7 @@ static void FICenterTrafficLights(NSWindow *window, FinderiumWindowChrome *chrom
 static void FIApplyToolbarTopInset(NSWindow *window) {
     FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
     NSView *toolbar=chrome.toolbarBackdrop.superview;
+    chrome.toolbarBand.hidden=NO;
     if (!chrome.attached || !toolbar) return;
     FIRestoreToolbarTopInset(chrome);
     FIInterfaceGeometry geometry=FIGeometry();
@@ -976,7 +1100,7 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers)
         if (accessory!=chrome.toolbarSpace && accessory.layoutAttribute==NSLayoutAttributeBottom && !accessory.hidden)
             external+=NSHeight(accessory.view.frame);
-    CGFloat nativeHeader=NSHeight(toolbar.superview.bounds)-reserved-external;
+    CGFloat nativeHeader=MAX(0,NSHeight(toolbar.superview.bounds)-reserved-external);
     CGFloat extra=MAX(0,geometry.tabBarHeight+geometry.toolbarHeight-nativeHeader);
     if (!chrome.toolbarSpace) {
         chrome.toolbarSpace=[NSTitlebarAccessoryViewController new];
@@ -1115,7 +1239,7 @@ static void FICenterTrafficLights(NSWindow *window, FinderiumWindowChrome *chrom
 static void FIPositionFolderTitle(NSWindow *window) {
     FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
     if (chrome.folderTitle) chrome.folderTitle.hidden=YES;
-    if (!chrome.attached || !window.toolbar || !window.title.length) return;
+    if (!chrome.attached || [FinderiumDualMode isDualForWindow:window] || !window.toolbar || !window.title.length) return;
     NSToolbarItem *back=nil;
     for (NSToolbarItem *item in window.toolbar.items) {
         if ([item.itemIdentifier isEqual:@"com.apple.finder.BACK"]) back=item;
@@ -1460,9 +1584,12 @@ void FIAttachTabStrip(NSWindow *window) {
         chrome.toolbarBackdrop = nil;
         [chrome.trafficBackdrop removeFromSuperview];
         chrome.trafficBackdrop=nil;
+        [chrome.sidebarContour removeFromSuperview];
+        chrome.sidebarContour=nil;
         FIRestoreNativeAccessories(chrome);
         if (!NSEqualRects(window.frame, originalFrame)) [window setFrame:originalFrame display:NO];
         chrome.updating = NO;
+        FIUpdateDualToolbarPresentation();
         return;
     }
     if (!chrome) {
@@ -1500,7 +1627,7 @@ void FIAttachTabStrip(NSWindow *window) {
     // Finder can own its content controllers outside NSWindow's controller
     // property. Discover those via public responder/delegate relationships too.
     NSMutableArray<NSView *> *views = [NSMutableArray array];
-    if (window.contentView) [views addObject:window.contentView];
+    if (window.contentView) [views addObject:[FinderiumDualMode browserRootForWindow:window]];
     while (views.count) {
         NSView *view = views.lastObject;
         [views removeLastObject];
@@ -1542,7 +1669,7 @@ void FIAttachTabStrip(NSWindow *window) {
         NSRect rect = [button convertRect:button.bounds toView:nil];
         leading = MAX(leading, NSMaxX(rect) + trafficShift + FIGeometry().trafficTabGap);
     }
-    // Normal tabs follow the traffic lights; alternative tabs follow the sidebar.
+    // Let the first tab nest into the sidebar shoulder, as in a native browser.
     for (NSSplitViewItem *item in chrome.sidebarLayouts) {
         NSView *sidebar = item.viewController.view;
         if (item.isCollapsed || sidebar.window != window || sidebar.isHiddenOrHasHiddenAncestor) continue;
@@ -1550,13 +1677,15 @@ void FIAttachTabStrip(NSWindow *window) {
         if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0) continue;
         // A sidebar in the right half of Dual Mode must not shift the whole row.
         if (NSMinX(rect) > NSMinX(window.contentLayoutRect) + 1.0) continue;
-        if (FIAlternativeAppearance()) leading=MAX(leading,NSMaxX(rect));
+        leading=MAX(leading,NSMaxX(rect)-FIGeometry().tabBarHeight);
         for (NSView *ancestor = sidebar.superview; ancestor; ancestor = ancestor.superview) {
             if ([ancestor isKindOfClass:NSSplitView.class]) { sidebarSplit = (NSSplitView *)ancestor; break; }
         }
     }
-    FIPositionNavigation(window, sidebarSplit);
-    FIAlignToolbar(window);
+    if (![FinderiumDualMode isDualForWindow:window]) {
+        FIPositionNavigation(window, sidebarSplit);
+        FIAlignToolbar(window);
+    }
     // Own only the tab rail. Right accessories have a fixed system height, so
     // reserve the extra header through a bottom accessory and place our view
     // in the frame's coordinate space. Native Finder views keep their parents.
@@ -1578,12 +1707,12 @@ void FIAttachTabStrip(NSWindow *window) {
     FICenterTrafficLights(window,chrome,tabFrame);
     NSButton *close=[window standardWindowButton:NSWindowCloseButton];
     NSView *buttonParent=close.superview;
-    if (chrome.trafficBackdrop) chrome.trafficBackdrop.hidden=FIAlternativeAppearance();
-    if (FIAlternativeAppearance() && chrome.trafficContainer) {
+    if (chrome.trafficBackdrop) chrome.trafficBackdrop.hidden=NO;
+    if (!buttonParent && chrome.trafficContainer) {
         chrome.trafficContainer.clipsToBounds=chrome.trafficContainerClipping;
         chrome.trafficContainer=nil;
     }
-    if (buttonParent && !FIAlternativeAppearance()) {
+    if (buttonParent) {
         if (chrome.trafficContainer!=buttonParent) {
             if (chrome.trafficContainer) chrome.trafficContainer.clipsToBounds=chrome.trafficContainerClipping;
             chrome.trafficContainer=buttonParent;
@@ -1600,6 +1729,7 @@ void FIAttachTabStrip(NSWindow *window) {
         NSRect traffic=NSMakeRect(0,NSMinY(tabFrame),NSMinX(tabFrame),NSHeight(tabFrame));
         chrome.trafficBackdrop.frame=[buttonParent convertRect:traffic fromView:nil];
         chrome.trafficBackdrop.autoresizingMask=buttonParent.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
+        chrome.trafficBackdrop.needsLayout=YES;
         chrome.trafficBackdrop.needsDisplay=YES;
     }
     NSView *view=FINativeToolbarView(window);
@@ -1622,12 +1752,27 @@ void FIAttachTabStrip(NSWindow *window) {
     [window.contentView.superview layoutSubtreeIfNeeded];
     chrome.toolbarBackdrop.needsDisplay=YES;
     FIApplyWindowDesign(window);
+    // The contour must sit above material backgrounds, rather than underneath
+    // AppKit's opaque sidebar/toolbar surfaces. It never receives mouse events.
+    NSRect column=FIHeaderContentBounds(window,frameView,frameView.bounds);
+    column=[frameView convertRect:column toView:nil];
+    CGFloat sidebarEdge=NSMinX(column), radius=FIGeometry().tabBarHeight;
+    if (sidebarEdge>NSMinX(header)+1 && sidebarSplit) {
+        if (!chrome.sidebarContour) chrome.sidebarContour=[[FinderiumSidebarContour alloc] initWithFrame:NSZeroRect];
+        NSRect contour=NSMakeRect(sidebarEdge-radius,0,radius+14,NSMinY(tabFrame));
+        chrome.sidebarContour.frame=[frameView convertRect:contour fromView:nil];
+        [frameView addSubview:chrome.sidebarContour positioned:NSWindowAbove relativeTo:nil];
+        chrome.sidebarContour.needsDisplay=YES;
+    } else {
+        [chrome.sidebarContour removeFromSuperview];
+    }
     if (!NSEqualRects(window.frame,originalFrame)) [window setFrame:originalFrame display:NO];
     [window.contentView.superview layoutSubtreeIfNeeded];
     FIApplyToolbarTopInset(window);
     FIPositionFolderTitle(window);
     FIApplyNativeToolbarIconScale(window);
     [chrome.strip refresh];
+    FIUpdateDualToolbarPresentation();
     chrome.updating = NO;
     // Native titlebar layout is deferred when an accessory's height changes.
     // Complete that pass before aligning the standard window buttons.
@@ -1779,11 +1924,13 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 @implementation NSWindow (Finderium)
 
 - (void)fi_orderFront:(id)sender {
+    if ([FinderiumDualMode redirectPresentationForBorrowedWindow:self]) return;
     [self fi_orderFront:sender];
     dispatch_async(dispatch_get_main_queue(), ^{ FIAttachTabStrip(self); });
 }
 
 - (void)fi_makeKeyAndOrderFront:(id)sender {
+    if ([FinderiumDualMode redirectPresentationForBorrowedWindow:self]) return;
     [self fi_makeKeyAndOrderFront:sender];
     dispatch_async(dispatch_get_main_queue(), ^{ FIAttachTabStrip(self); });
 }

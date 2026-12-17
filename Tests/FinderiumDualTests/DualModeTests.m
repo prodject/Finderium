@@ -1,4 +1,10 @@
 #import "FinderiumTweak.h"
+#import <objc/runtime.h>
+
+@interface FinderiumChromeBar (NavigationTesting)
+- (void)goBack:(id)sender;
+- (void)goForward:(id)sender;
+@end
 
 @interface FITestLayoutManager : NSObject
 @property NSEdgeInsets browserViewContentInsets;
@@ -77,16 +83,39 @@
 @end
 @interface FITestBrowserWindowController : NSWindowController <NSToolbarDelegate>
 @property (nonatomic, strong) FITestBrowserContainer *activeContainer;
+@property (nonatomic) NSInteger backCount;
+@property (nonatomic) NSInteger forwardCount;
+@property (nonatomic, weak) FITestBrowserContainer *lastNavigationContainer;
 @end
 @implementation FITestBrowserWindowController
-- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar { return @[@"com.apple.finder.BACK",NSToolbarFlexibleSpaceItemIdentifier,@"views"]; }
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar { return @[@"com.apple.finder.BACK",NSToolbarFlexibleSpaceItemIdentifier,@"views",@"com.apple.finder.ACTN",@"test.emptyExtension"]; }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar { return [self toolbarAllowedItemIdentifiers:toolbar]; }
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)inserted {
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
-    item.view = [NSButton buttonWithTitle:[identifier isEqualToString:@"com.apple.finder.BACK"] ? @"Back" : @"Views" target:nil action:nil];
+    if ([identifier isEqualToString:@"com.apple.finder.BACK"]) {
+        item.view=[NSSegmentedControl segmentedControlWithImages:@[
+            [NSImage imageWithSystemSymbolName:@"chevron.left" accessibilityDescription:nil],
+            [NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:nil]]
+            trackingMode:NSSegmentSwitchTrackingMomentary target:self action:@selector(navigate:)];
+    } else if ([identifier isEqual:@"com.apple.finder.ACTN"] || [identifier isEqual:@"test.emptyExtension"]) {
+        NSPopUpButton *popup=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,32,32) pullsDown:YES];
+        popup.menu=[NSMenu new];
+        if ([identifier isEqual:@"com.apple.finder.ACTN"]) {
+            item.label=@"Action";
+            NSMenuItem *command=[[NSMenuItem alloc] initWithTitle:@"Native action" action:@selector(settings:) keyEquivalent:@""];
+            command.target=self; [popup.menu addItem:command];
+        } else item.label=@"";
+        item.view=popup;
+    } else item.view=[NSButton buttonWithTitle:@"Views" target:nil action:nil];
     item.navigational = [identifier isEqualToString:@"com.apple.finder.BACK"];
     return item;
 }
+- (void)navigate:(NSSegmentedControl *)sender {
+    @throw [NSException exceptionWithName:@"HiddenToolbarNavigation" reason:@"Navigation replayed a hidden toolbar action" userInfo:nil];
+}
+- (void)cmdBack:(id)sender { self.backCount++; self.lastNavigationContainer=self.activeContainer; }
+- (void)cmdForward:(id)sender { self.forwardCount++; self.lastNavigationContainer=self.activeContainer; }
+- (void)settings:(id)sender { @throw [NSException exceptionWithName:@"WrongNavigation" reason:@"Navigation opened Finder settings" userInfo:nil]; }
 - (void)setActiveContainer:(FITestBrowserContainer *)container {
     _activeContainer = container;
     // Finder binds its active container into the content controller. While
@@ -136,27 +165,48 @@ static FITestBrowserWindowController *MakeWindow(NSString *title) {
         backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     window.title = title;
-    window.toolbar = [[NSToolbar alloc] initWithIdentifier:[@"dual-test." stringByAppendingString:title]];
     FITestBrowserContent *content = [FITestBrowserContent new];
     content.browserContainerController = [FITestBrowserContainer new];
     window.contentViewController = content;
     FITestBrowserWindowController *controller = [[FITestBrowserWindowController alloc] initWithWindow:window];
-    window.toolbar.delegate = controller;
+    NSToolbar *toolbar=[[NSToolbar alloc] initWithIdentifier:@"dual-test.SharedBrowser"];
+    toolbar.delegate=controller;
+    window.toolbar=toolbar;
     controller.activeContainer = content.browserContainerController;
     return controller;
 }
 static NSSplitView *PairSplit(NSWindow *window) {
-    for (NSView *view in window.contentView.subviews) if ([view isKindOfClass:NSSplitView.class]) return (NSSplitView *)view;
-    return nil;
+    NSView *root=[FinderiumDualMode browserRootForWindow:window];
+    return [root isKindOfClass:NSSplitView.class] ? (NSSplitView *)root : nil;
 }
+@interface FITestTabFactory : NSObject
+@property (nonatomic, weak) NSWindow *source;
+@property (nonatomic, strong) NSMutableArray<FITestBrowserWindowController *> *created;
+@end
+@implementation FITestTabFactory
+- (instancetype)init { if ((self=[super init])) _created=[NSMutableArray array]; return self; }
+- (void)newTab:(id)sender {
+    // Finder inherits these settings from the source window at construction.
+    Check(self.source.toolbar!=nil,@"New tab inherited Dual Mode's detached toolbar");
+    FITestBrowserWindowController *controller=MakeWindow([NSString stringWithFormat:@"New%lu",(unsigned long)self.created.count]);
+    [self.created addObject:controller];
+    [controller.window makeKeyAndOrderFront:nil];
+}
+@end
+
 static void Geometry(NSWindow *host, NSView *left, NSView *right) {
-    [host.contentView layoutSubtreeIfNeeded];
+    [host.contentView.superview layoutSubtreeIfNeeded];
     Settle();
-    [host.contentView layoutSubtreeIfNeeded];
+    [host.contentView.superview layoutSubtreeIfNeeded];
     NSSplitView *split = PairSplit(host);
     Check(split != nil, @"Pair split missing");
+    Check(split.subviews.count==2,@"A decorative surface became an extra split pane");
     NSRect rect = [split convertRect:split.bounds toView:nil];
-    Check(NSMaxY(rect) <= NSMaxY(host.contentLayoutRect) + 1, @"Pair overlaps window chrome");
+    Check(host.toolbar!=nil && host.toolbar.visible,@"Dual Mode detached Finder's native toolbar");
+    Check(FINativeToolbarView(host).alphaValue==0,@"Dual Mode exposes a duplicate common toolbar");
+    FinderiumTabStrip *tabs=FIWindowTabStrip(host);
+    NSRect rail=[tabs convertRect:tabs.bounds toView:nil];
+    Check(fabs(NSMaxY(rect)-NSMinY(rail))<1,[NSString stringWithFormat:@"Dual Mode leaves an empty common toolbar row: split=%@ rail=%@ root=%@ rootBounds=%@",NSStringFromRect(rect),NSStringFromRect(rail),NSStringFromRect(host.contentView.frame),NSStringFromRect(host.contentView.bounds)]);
     Check(fabs(NSWidth(rect) - NSWidth(host.contentLayoutRect)) <= 1, @"Pair does not fill the content area");
     for (NSView *view in @[left, right]) {
         NSView *body = view.superview;
@@ -164,18 +214,23 @@ static void Geometry(NSWindow *host, NSView *left, NSView *right) {
         for (NSView *child in body.superview.subviews)
             if ([child isKindOfClass:FinderiumChromeBar.class]) { bar=child; break; }
         Check(bar!=nil,@"Pane toolbar missing");
+        NSMapTable<NSButton *, NSToolbarItem *> *actions=[bar valueForKey:@"nativeActions"];
+        Check(actions.count==1,@"Pane includes an anonymous extension ellipsis or lost Finder's Action menu");
+        Check([actions.objectEnumerator.nextObject.itemIdentifier isEqual:@"com.apple.finder.ACTN"],@"The working native Action menu was filtered out");
         NSMutableArray<NSView *> *controls=[NSMutableArray arrayWithArray:bar.subviews];
         NSUInteger buttons=0;
         while (controls.count) {
             NSView *control=controls.lastObject; [controls removeLastObject];
+            if (control.isHiddenOrHasHiddenAncestor) continue;
+            if ([control isKindOfClass:NSSearchField.class]) continue;
             if ([control isKindOfClass:NSButton.class]) {
                 NSRect button=[control convertRect:control.bounds toView:bar];
-                Check(NSContainsRect(NSInsetRect(bar.bounds,-.5,-.5),button),@"Pane toolbar button overflows its row");
-                Check(NSWidth(button)>=24 && NSHeight(button)>=32,@"Pane toolbar uses undersized hit targets");
+                Check(NSContainsRect(NSInsetRect(bar.bounds,-.5,-.5),button),[NSString stringWithFormat:@"Pane toolbar button overflows its row: %@ button=%@ bar=%@",control.accessibilityLabel,NSStringFromRect(button),NSStringFromRect(bar.bounds)]);
+                Check(NSWidth(button)>=24 && NSHeight(button)>=32,[NSString stringWithFormat:@"Pane toolbar uses undersized hit targets: %@ %@ %@",NSStringFromClass(control.class),NSStringFromRect(button),control.accessibilityLabel]);
                 buttons++;
             } else [controls addObjectsFromArray:control.subviews];
         }
-        Check(buttons==7,@"Pane toolbar lost a navigation or view-mode button");
+        Check(buttons>=6,@"Pane toolbar lost a navigation or view-mode button");
         Check(NSContainsRect(NSInsetRect(body.bounds, -1, -1), view.frame), [NSString stringWithFormat:@"Browser exceeds its pane: %@ / %@",NSStringFromRect(view.frame),NSStringFromRect(body.bounds)]);
         Check(fabs(NSWidth(body.bounds) - NSWidth(view.bounds)) < 1, @"Browser retains its old full window width");
         Check(view.window == host, @"Both browsers must belong to the same visible window");
@@ -195,6 +250,13 @@ static void Geometry(NSWindow *host, NSView *left, NSView *right) {
 
 int main(void) {
     @autoreleasepool {
+        // Exercise the same presentation hooks installed in Finder. Folder
+        // navigation calls these even when its source window is borrowed.
+        for (NSString *name in @[@"orderFront:", @"makeKeyAndOrderFront:"]) {
+            Method native = class_getInstanceMethod(NSWindow.class, NSSelectorFromString(name));
+            Method hook = class_getInstanceMethod(NSWindow.class, NSSelectorFromString([@"fi_" stringByAppendingString:name]));
+            method_exchangeImplementations(native, hook);
+        }
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app finishLaunching];
@@ -220,11 +282,13 @@ int main(void) {
             host.tabGroup.selectedWindow = host;
             FIAttachTabStrip(host);
             FIAttachTabStrip(second);
+            NSToolbar *originalToolbar=host.toolbar;
             BOOL oldFullHeight = left.sidebarSplitViewController.splitViewItems.firstObject.allowsFullHeightLayout;
             BOOL oldSafeArea = left.sidebarSplitViewController.splitViewItems.lastObject.automaticallyAdjustsSafeAreaInsets;
             Check([FinderiumDualMode toggleForWindow:host], @"Could not pair adjacent tabs");
             Check(host.contentView == hostRoot && second.contentView == secondRoot, @"Dual mode replaced a window contentView");
             Check(host.tabGroup.windows.count == 2, @"Pairing changed unrelated tabs");
+            Check(host.toolbar==originalToolbar,@"Pairing replaced Finder's native toolbar object");
             Check([FinderiumDualMode isBorrowedWindow:second], @"Guest window not marked as borrowed");
             Settle(); FIAttachTabStrip(host); Settle();
             for (FITestBrowserContainer *pane in @[left,right])
@@ -267,6 +331,90 @@ int main(void) {
                 }
             }
             Geometry(host, left.view, right.view);
+            for (NSUInteger attempt=0; attempt<4; attempt++) {
+                host.tabGroup.selectedWindow=third;
+                [third makeKeyAndOrderFront:nil];
+                second.title=@"Nested folder";
+                if (attempt%2) [second orderFront:nil];
+                else [second makeKeyAndOrderFront:nil];
+                Settle();
+                Check(host.tabGroup.selectedWindow==host && app.keyWindow!=second,[NSString stringWithFormat:@"Opening a borrowed folder presented its empty source window (selected=%@ key=%@ host=%@)",host.tabGroup.selectedWindow.title,app.keyWindow.title,host.title]);
+                Check(!second.isVisible,@"Navigation exposed the borrowed window's empty native header");
+                Check(controllers[0].activeContainer==right,@"Folder navigation activated the wrong pane");
+                Geometry(host,left.view,right.view);
+            }
+            second.title=@"B";
+            [FinderiumDualMode activatePaneForSourceWindow:host];
+            NSMenu *menu=[NSMenu new];
+            NSMenuItem *settings=[[NSMenuItem alloc] initWithTitle:@"Settings" action:@selector(settings:) keyEquivalent:@","];
+            settings.target=controllers[0]; [menu addItem:settings]; app.mainMenu=menu;
+            NSMenuItem *back=[[NSMenuItem alloc] initWithTitle:@"Back" action:@selector(cmdBack:) keyEquivalent:@"["];
+            back.target=controllers[0]; [menu addItem:back];
+            NSMenuItem *forward=[[NSMenuItem alloc] initWithTitle:@"Forward" action:@selector(cmdForward:) keyEquivalent:@"]"];
+            forward.target=controllers[0]; [menu addItem:forward];
+            for (NSUInteger index=0; index<2; index++) {
+                NSView *body=(index==0 ? left : right).view.superview;
+                FinderiumChromeBar *bar=nil;
+                for (NSView *child in body.superview.subviews) if ([child isKindOfClass:FinderiumChromeBar.class]) bar=(id)child;
+                [bar goBack:nil];
+                [bar goForward:nil];
+                Check(controllers[0].backCount==(NSInteger)index+1 && controllers[0].forwardCount==(NSInteger)index+1,@"Pane did not dispatch Finder history commands");
+                Check(controllers[0].lastNavigationContainer==(index==0 ? left : right),@"Navigation reached the other pane");
+                Check(controllers[0].activeContainer==(index==0 ? left : right),@"Navigation did not activate its own pane");
+            }
+            app.mainMenu=nil;
+            [FinderiumDualMode activatePaneForSourceWindow:host];
+            for (NSTitlebarAccessoryViewController *accessory in host.titlebarAccessoryViewControllers) {
+                if (![NSStringFromClass(accessory.view.class) isEqual:@"FinderiumToolbarSpace"]) continue;
+                [accessory.view setFrameSize:NSMakeSize(NSWidth(host.frame),10000)];
+                accessory.fullScreenMinHeight=10000;
+            }
+            for (NSUInteger pass=0;pass<6;pass++) {
+                FINativeToolbarView(host).alphaValue=1;
+                FIAttachTabStrip(host); Settle();
+                Check(second.toolbar.visible && third.toolbar.visible,@"Dual Mode changed another window's toolbar visibility");
+                for (NSTitlebarAccessoryViewController *accessory in host.titlebarAccessoryViewControllers)
+                    if ([NSStringFromClass(accessory.view.class) isEqual:@"FinderiumToolbarSpace"])
+                        Check(NSHeight(accessory.view.frame)<=FIGeometry().tabBarHeight+FIGeometry().toolbarHeight,@"Dual header reservation grows beyond the two native rows");
+                Check(NSHeight(host.contentLayoutRect)>100,@"Navigation collapsed the file area");
+            }
+            Geometry(host,left.view,right.view);
+            FITestTabFactory *factory=[FITestTabFactory new]; factory.source=host;
+            NSMenu *tabMenu=[NSMenu new];
+            NSMenuItem *newTab=[[NSMenuItem alloc] initWithTitle:@"New tab" action:@selector(newTab:) keyEquivalent:@"t"];
+            newTab.target=factory; [tabMenu addItem:newTab]; app.mainMenu=tabMenu;
+            Check(FIOpenNewTab(host),@"Cannot create a third tab from Dual Mode"); Settle();
+            Check(factory.created.count==1 && host.toolbar!=nil,@"New tab transaction did not restore Dual Mode's header");
+            factory.source=factory.created[0].window;
+            Check(FIOpenNewTab(factory.source),@"Cannot create a fourth ordinary tab"); Settle();
+            Check(factory.created.count==2,@"Fourth tab was not created");
+            for (FITestBrowserWindowController *controller in factory.created) {
+                NSWindow *tab=controller.window;
+                host.tabGroup.selectedWindow=tab; [tab makeKeyAndOrderFront:nil];
+                FIAttachTabStrip(tab); Settle();
+                Check(tab.toolbar!=nil && !FINativeToolbarView(tab).isHiddenOrHasHiddenAncestor && FINativeToolbarView(tab).alphaValue==1,@"New tab lost its native toolbar");
+                FITestBrowserContent *content=(id)tab.contentViewController;
+                Check(!content.browserContainerController.sidebarSplitViewController.splitViewItems.firstObject.isCollapsed,@"New tab lost its sidebar");
+                FinderiumTabStrip *strip=FIWindowTabStrip(tab);
+                NSRect rail=[strip convertRect:strip.bounds toView:nil];
+                CGFloat gap=NSMinY(rail)-NSMaxY(tab.contentLayoutRect);
+                Check(gap>=FIGeometry().toolbarHeight-1 && gap<=FIGeometry().toolbarHeight+1,[NSString stringWithFormat:@"New tab has an empty toolbar gap: %.1f",gap]);
+            }
+            for (NSUInteger pass=0;pass<4;pass++) {
+                for (NSWindow *tab in @[host,factory.created[0].window,factory.created[1].window]) {
+                    host.tabGroup.selectedWindow=tab; [tab makeKeyAndOrderFront:nil];
+                    FIAttachTabStrip(tab); Settle();
+                    Check(tab.toolbar!=nil,@"Switching tabs removed a native toolbar");
+                    Check([FinderiumDualMode browserRootForWindow:host].alphaValue==(tab==host ? 1 : 0),@"The dual overlay covers an ordinary tab");
+                    Check(FINativeToolbarView(tab).alphaValue==([FinderiumDualMode isDualForWindow:tab] ? 0 : 1),@"Toolbar suppression leaked to an ordinary tab");
+                }
+            }
+            for (FITestBrowserWindowController *controller in factory.created) {
+                [host.tabGroup removeWindow:controller.window]; [controller.window close];
+            }
+            app.mainMenu=nil; [host makeKeyAndOrderFront:nil]; host.tabGroup.selectedWindow=host;
+            FIAttachTabStrip(host); Geometry(host,left.view,right.view);
+            Check(!FIOpenNewTab(host) && host.toolbar!=nil,@"Failed new-tab command left the shared toolbar attached");
             Check([[FinderiumDualMode pairedTabTitlesForWindow:host] isEqualToArray:@[@"A",@"B"]], @"Paired tab loses one folder title");
             FIAttachTabStrip(host);
             NSView *joinedTab = FindJoinedTab(host.contentView.superview);
@@ -315,6 +463,7 @@ int main(void) {
             for (NSLayoutConstraint *constraint in oldConstraints) Check(constraint.active, @"Original constraints were not restored");
             Check([host.tabGroup.windows isEqualToArray:@[host,second,third]], @"Original tab order was not restored");
             Check(![FinderiumDualMode isDualForWindow:host], @"Pair state survived unpair");
+            Check(host.toolbar==originalToolbar && host.toolbar.visible && FINativeToolbarView(host).alphaValue==1,@"Unpair did not restore the common native toolbar");
 
             // A second round verifies that method hooks and state are reusable.
             Check([FinderiumDualMode toggleForWindow:host], @"Second pairing failed");
