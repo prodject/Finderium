@@ -972,7 +972,10 @@ static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
 
 static void FIUpdateDualToolbarPresentation(void) {
     static NSMapTable<NSView *, NSNumber *> *originalAlpha;
+    static NSMapTable<NSScrollView *, NSValue *> *originalScrollerInsets;
     if (!originalAlpha) originalAlpha=[NSMapTable weakToStrongObjectsMapTable];
+    if (!originalScrollerInsets) originalScrollerInsets=[NSMapTable weakToStrongObjectsMapTable];
+    NSHashTable<NSScrollView *> *insetScrollers=[NSHashTable weakObjectsHashTable];
     NSHashTable<NSView *> *suppressed=[NSHashTable weakObjectsHashTable];
     for (NSWindow *window in FIWindowChromes()) {
         FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
@@ -992,6 +995,36 @@ static void FIUpdateDualToolbarPresentation(void) {
             chrome.folderTitle.hidden=YES;
             chrome.sidebarContour.hidden=YES;
         } else chrome.sidebarContour.hidden=NO;
+        if (chrome.attached && !dual && chrome.sidebarContour.superview && FIFlag(@"tabsEnabled",YES)) {
+            // Keep the native rounded thumb below the sidebar's curved shoulder.
+            // Inset only the scroller track, leaving sidebar rows and scrolling
+            // geometry intact. Window coordinates account for full-height sidebars.
+            NSRect rail=[chrome.strip convertRect:chrome.strip.bounds toView:nil];
+            CGFloat trackTop=NSMinY(rail)-FIGeometry().tabBarHeight+12;
+            NSMutableArray<NSView *> *pending=[FISidebarRoots(window).allObjects mutableCopy];
+            while (pending.count) {
+                NSView *view=pending.lastObject; [pending removeLastObject];
+                if (![view isKindOfClass:NSScrollView.class]) { [pending addObjectsFromArray:view.subviews]; continue; }
+                NSScrollView *scroll=(NSScrollView *)view;
+                NSValue *saved=[originalScrollerInsets objectForKey:scroll];
+                NSEdgeInsets insets=scroll.scrollerInsets;
+                if (!saved) {
+                    saved=[NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)];
+                    [originalScrollerInsets setObject:saved forKey:scroll];
+                } else [saved getValue:&insets size:sizeof(insets)];
+                NSRect rect=[scroll convertRect:scroll.bounds toView:nil];
+                insets.top=MAX(insets.top,MAX(0,NSMaxY(rect)-trackTop));
+                if (!NSEdgeInsetsEqual(scroll.scrollerInsets,insets)) scroll.scrollerInsets=insets;
+                [insetScrollers addObject:scroll];
+            }
+        }
+    }
+    for (NSScrollView *scroll in originalScrollerInsets.keyEnumerator.allObjects) {
+        if ([insetScrollers containsObject:scroll]) continue;
+        NSEdgeInsets insets;
+        [[originalScrollerInsets objectForKey:scroll] getValue:&insets size:sizeof(insets)];
+        scroll.scrollerInsets=insets;
+        [originalScrollerInsets removeObjectForKey:scroll];
     }
     for (NSView *view in originalAlpha.keyEnumerator.allObjects) {
         if ([suppressed containsObject:view]) continue;
