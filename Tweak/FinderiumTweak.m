@@ -318,8 +318,8 @@ void FIDrawSidebarSurface(NSView *view, NSString *theme) {
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
-    if ([self.role isEqual:@"Toolbar"] && FIFlag(@"toolbarTintEnabled",NO)) {
-        FIDrawModernToolbarTint(self.window,self.bounds); return;
+    if ([self.role isEqual:@"Toolbar"]) {
+        FIDrawToolbarSurface(self); return;
     }
     NSColor *color = FIWindowPalette(self.window, self.theme, self.role ?: @"Content");
     if ([self.role isEqual:@"Content"] && FIFlag(@"contentTintEnabled",NO)) {

@@ -49,12 +49,14 @@ static NSArray<NSColor *> *FIThemePalette(NSString *theme) {
 @interface FinderiumAlternativeDesignTint : NSView
 @property (nonatomic, copy) NSString *theme;
 @property (nonatomic) BOOL sidebar;
+@property (nonatomic) BOOL toolbar;
 @end
 @implementation FinderiumAlternativeDesignTint
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
+    if (self.toolbar) { FIDrawToolbarSurface(self); return; }
     BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
     BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
     BOOL luminous = [@[@"aurora", @"glacier"] containsObject:self.theme];
@@ -537,6 +539,9 @@ void FIApplyAlternativeWindowDesign(NSWindow *window, BOOL enabled) {
         surface.hidden = NSIsEmptyRect(panel);
         surface.alphaValue = 1;
         surface.sidebar = [[targets objectForKey:owner] boolValue];
+        // Native toolbar/material owners have different bounds. A local
+        // gradient or vertical sheen reveals their rectangular edges.
+        surface.tint.toolbar = !titlebar && owner != window.contentView;
         surface.theme = theme;
         surface.needsDisplay = YES;
     }
