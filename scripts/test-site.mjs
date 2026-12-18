@@ -53,7 +53,7 @@ for (const tab of empty.tabs.slice(2)) {
   assert.ok(empty.ids['theme-image'].alt.includes('Finderium'));
 }
 
-const data = { tag_name: 'v1.34.1', html_url: `${repository}/releases/tag/v1.34.1`, draft: false, prerelease: false,
+const data = { tag_name: 'Release-1.34.1', html_url: `${repository}/releases/tag/v1.34.1`, draft: false, prerelease: false,
   assets: [{ name: 'Finderium-1.34.1.dmg', browser_download_url: `${repository}/releases/download/v1.34.1/Finderium-1.34.1.dmg` }] };
 const release = await render({ status: 200, data });
 assert.equal(release.links[0].href, data.assets[0].browser_download_url);

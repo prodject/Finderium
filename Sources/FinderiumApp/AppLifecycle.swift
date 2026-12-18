@@ -18,7 +18,9 @@ enum AppVersion {
 
     /// Stable numeric release tags only; prereleases are handled by GitHub's release flags.
     static func normalized(_ value: String) -> String? {
-        let text = value.hasPrefix("v") ? String(value.dropFirst()) : value
+        var text = value
+        if text.lowercased().hasPrefix("release-") { text = String(text.dropFirst(8)) }
+        if text.hasPrefix("v") { text = String(text.dropFirst()) }
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         guard !parts.isEmpty, parts.count <= 4,
               parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) && Int($0) != nil }) else { return nil }

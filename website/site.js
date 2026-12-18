@@ -109,10 +109,10 @@
       if (response.status === 404) { noRelease = true; return; }
       if (!response.ok) return;
       const data = await response.json();
-      if (data.draft || data.prerelease || !/^v?\d+(?:\.\d+){0,3}$/.test(data.tag_name)) return;
+      if (data.draft || data.prerelease || !/^(?:Release-)?v?\d+(?:\.\d+){0,3}$/i.test(data.tag_name)) return;
       const url = safeGitHubURL(data.html_url);
       if (!url) return;
-      const version = data.tag_name.replace(/^v/, '');
+      const version = data.tag_name.replace(/^Release-/i, '').replace(/^v/, '');
       const names = [`Finderium-${version}.dmg`, `Finderium-v${version}.dmg`, `Finderium-v.${version}.dmg`];
       const asset = (Array.isArray(data.assets) ? data.assets : []).find(item => names.includes(item.name) && safeGitHubURL(item.browser_download_url));
       release = { version, url, download: asset ? safeGitHubURL(asset.browser_download_url) : null };

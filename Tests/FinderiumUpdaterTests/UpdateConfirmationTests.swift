@@ -7,18 +7,6 @@ enum FinderiumDefaults {
     static func defaults() -> UserDefaults { .standard }
 }
 enum LoginItem { static let enabled = false }
-enum AppVersion {
-    static let current = "1.34"
-    static func normalized(_ value: String) -> String? {
-        let text = value.hasPrefix("v") ? String(value.dropFirst()) : value
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        return !parts.isEmpty && parts.count <= 4 && parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) }) ? text : nil
-    }
-    static func isNewer(_ candidate: String, than installed: String) -> Bool {
-        guard let a = normalized(candidate), let b = normalized(installed) else { return false }
-        return a.compare(b, options: .numeric) == .orderedDescending
-    }
-}
 
 final class UpdateProtocol: URLProtocol {
     static var tag = "v9.0.0"
@@ -28,7 +16,7 @@ final class UpdateProtocol: URLProtocol {
     override func startLoading() {
         let url = request.url!
         if url.host == "api.github.com" {
-            let version = String(Self.tag.dropFirst())
+            let version = AppVersion.normalized(Self.tag) ?? "invalid"
             let release: [String: Any] = ["tag_name": Self.tag, "draft": false, "prerelease": false, "assets": [
                 ["name": "Finderium-\(version).dmg", "browser_download_url": "https://github.com/prodject/Finderium/releases/download/\(Self.tag)/Finderium-\(version).dmg", "digest": "sha256:" + String(repeating: "a", count: 64)]
             ]]
@@ -81,11 +69,19 @@ struct UpdateConfirmationTests {
         precondition(UpdateProtocol.downloads == 1)
         precondition(install.message == "Update failed") // fixture intentionally cancels download
 
-        UpdateProtocol.tag = "v1.34"
+        UpdateProtocol.tag = "Release-1.34.1"
         let current = AppUpdater(session: session) { _ in fatalError("Prompted for installed version") }
         current.check(); await wait(current)
         precondition(current.message == "Finderium is up to date.")
         precondition(UpdateProtocol.downloads == 1)
+        for tag in ["1.34.1", "v1.34.1", "Release-1.34.1", "Release-v1.34.1"] {
+            precondition(AppVersion.normalized(tag) == "1.34.1")
+            precondition(!AppVersion.isNewer(tag, than: "1.34.1"))
+        }
+        precondition(AppVersion.isNewer("Release-1.34.2", than: "1.34.1"))
+        for tag in ["Release-", "Release-1.34.1-beta", "garbage1.34.1", "1..34"] {
+            precondition(AppVersion.normalized(tag) == nil)
+        }
         print("PASS: Later downloads nothing; Install starts download only after consent; duplicate checks, retry and current version; no real network or installation")
     }
 }
