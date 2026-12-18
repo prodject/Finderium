@@ -14,7 +14,15 @@ struct NavigationTests {
         testTerminalEscaping()
         testUNC()
         testServiceLaunchPreference()
-        print("10 scenarios passed")
+        testLocalizationCatalogLoads()
+        print("11 scenarios passed")
+    }
+    static func testLocalizationCatalogLoads() {
+        // Loading the real catalog catches duplicate dictionary keys, which
+        // otherwise trap before the menu bar app can finish initialization.
+        precondition(["Later", "Позже"].contains(Localization.text("Later")))
+        precondition(!Localization.text("Install update").isEmpty)
+        precondition(!Localization.text("Replace Finder icon with app icon").isEmpty)
     }
     static func testServiceLaunchPreference() {
         let suite = "com.finderium.tests.service.\(UUID().uuidString)"

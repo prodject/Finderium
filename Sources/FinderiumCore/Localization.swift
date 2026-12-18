@@ -26,7 +26,6 @@ public enum Localization {
         "A new version of Finderium %@ is available.": ("A new version of Finderium %@ is available.", "Обнаружена новая версия Finderium %@."),
         "Would you like to install the update? Finderium will download it, replace the application, and restart.": ("Would you like to install the update? Finderium will download it, replace the application, and restart.", "Желаете установить обновление? Finderium скачает его, заменит приложение и запустится снова."),
         "Install update": ("Install update", "Установить обновление"),
-        "Later": ("Later", "Позже"),
         "Update postponed.": ("Update postponed.", "Обновление отложено."),
         "Replace Finder icon with app icon": ("Replace Finder icon with app icon", "Заменять значок Finder на значок приложения"),
         "Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes.": ("Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes.", "Chromium использует непрозрачную тёмную палитру без размытия, стекла и градиентов. Настройки эффектов сохраняются для остальных тем."),
