@@ -40,8 +40,17 @@
   const previews = {
     chromium: { file: 'Chromium.png', alt: 'chromiumAlt' },
     combine: { file: 'Combine-themes.png', alt: 'combineAlt' },
-    gallery: { file: 'Themes.png', alt: 'galleryAlt' }
+    gallery: { file: 'Themes.png', alt: 'galleryAlt' },
+    glacier: { file: 'theme/Glacier.png', label: 'Glacier' },
+    pearl: { file: 'theme/Pearl.png', label: 'Pearl' },
+    floating: { file: 'theme/Floating Glass.png', label: 'Floating Glass' },
+    twilight: { file: 'theme/Twitlight.png', label: 'Twilight' },
+    candy: { file: 'theme/Candy.png', label: 'Candy' }
   };
+  function previewAlt(name) {
+    const preview = previews[name];
+    return preview.alt ? words[language][preview.alt] : `${preview.label} — Finderium`;
+  }
   let language = navigator.language.toLowerCase().startsWith('ru') ? 'ru' : 'en';
   try { const saved = localStorage.getItem('finderium-language'); if (Object.hasOwn(words, saved)) language = saved; } catch (_) { /* storage is optional */ }
   let selectedTheme = 'chromium';
@@ -68,7 +77,7 @@
     languageButton.textContent = language === 'en' ? 'RU' : 'EN';
     languageButton.setAttribute('aria-label', language === 'en' ? 'Switch to Russian' : 'Switch to English');
     document.getElementById('setup-link').href = language === 'en' ? `${repository}#manual-installation` : `${repository}/blob/main/README-RU.MD#ручная-установка`;
-    image.alt = words[language][previews[selectedTheme].alt];
+    image.alt = previewAlt(selectedTheme);
     updateDownload();
   }
   function selectTheme(name) {
@@ -77,7 +86,7 @@
     tabs.forEach(tab => { const selected = tab.dataset.theme === name; tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1; });
     document.getElementById('theme-panel').setAttribute('aria-labelledby', `tab-${name}`);
     image.src = `assets/${previews[name].file}`;
-    image.alt = words[language][previews[name].alt];
+    image.alt = previewAlt(name);
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTheme(tab.dataset.theme));

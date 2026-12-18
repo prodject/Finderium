@@ -14,6 +14,7 @@ for name in ['index.html', 'styles.css', 'site.js']:
     shutil.copyfile(root / 'website' / name, output / name)
 for name in ['Themes.png', 'Chromium.png', 'Chromium-dual.png', 'Combine-themes.png']:
     shutil.copyfile(root / 'Illustration' / name, output / 'assets' / name)
+shutil.copytree(root / 'Illustration/theme', output / 'assets/theme')
 shutil.copyfile(root / 'icon/icon.png', output / 'assets/icon.png')
 (output / '.nojekyll').touch()
 print(f'Built: {output}')
