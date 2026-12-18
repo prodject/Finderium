@@ -11,13 +11,13 @@
       dualTitle: 'Two places. One window.', dualCopy: 'Bring neighboring tabs together in Dual Mode. Each side keeps its own navigation, search, and view controls.', dualLabel: 'DUAL MODE',
       moveTitle: 'Less juggling. More doing.', moveCopy: 'Cut with ⌘X, move with ⌘V. Finder still handles permissions, conflicts, and undo. Your habits come along.', moveLabel: 'MOVE FILES',
       dualKicker: 'SIDE BY SIDE FEELS RIGHT', dualHeading: 'A little less back and forth.', dualBody: 'Projects on the left. Everything you need on the right. Resize the divider, switch focus with ⌥Tab, and give both folders a place of their own.', dualHint: 'to pair or separate tabs',
-      themeKicker: 'FIND YOUR COLOR', themeTitle: 'A Finder that feels like yours.', themeCopy: '18 palettes. Independent tab shapes and colors. A touch of glass, or something a little quieter.', mix: 'Mix & match', gallery: 'All the possibilities',
+      themeKicker: 'FIND YOUR COLOR', themeTitle: 'A Finder that feels like yours.', themeCopy: '18 palettes. Independent tab shapes and colors. A touch of glass, or something a little quieter.', mix: 'Mix & match',
       detailShapes: '5 tab shapes', detailGlass: 'Optional glass & transparency', detailDensity: '3 interface densities',
       downloadKicker: 'A FRESH LOOK FOR FAMILIAR FOLDERS', downloadTitle: 'Your next favorite Finder.', downloadCopy: 'Made for Apple silicon. Built around your real Finder. Free to explore, open for everyone.',
       releaseNote: 'The latest build, straight from GitHub Releases.', noRelease: 'The first release is on its way. Follow the project on GitHub.', latest: 'Latest release',
       requirementsTitle: 'A quick note before you install.', requirementsCopy: 'Finderium is experimental. It requires macOS 27.2.1+, Apple silicon, disabled SIP and Library Validation, and the -arm64e_preview_abi boot argument. These changes reduce system protection.',
       setup: 'Read the setup guide before installing →', footerCopy: 'A little more possibility. Right inside Finder.',
-      chromiumAlt: 'Dark Chromium theme with flowing sidebar corners', combineAlt: 'A dark Finder window with contrasting lavender tabs', galleryAlt: 'Finderium windows in blue, lavender and glass themes'
+      chromiumAlt: 'Dark Chromium theme with flowing sidebar corners', combineAlt: 'A dark Finder window with contrasting lavender tabs'
     },
     ru: {
       skip: 'Перейти к содержимому', features: 'Возможности', themes: 'Темы', eyebrow: 'Небольшое обновление. Совсем другое ощущение.',
@@ -28,19 +28,18 @@
       dualTitle: 'Две папки. Одно окно.', dualCopy: 'Объедините соседние вкладки в Dual Mode. У каждой панели свои навигация, поиск и выбор вида.', dualLabel: 'ДВЕ ПАНЕЛИ',
       moveTitle: 'Меньше движений. Больше дела.', moveCopy: 'Вырезайте по ⌘X, перемещайте по ⌘V. Права доступа, конфликты и отмену обрабатывает Finder. Привычки менять не придётся.', moveLabel: 'ПЕРЕМЕЩЕНИЕ',
       dualKicker: 'РЯДОМ — УДОБНЕЕ', dualHeading: 'Поменьше туда-сюда.', dualBody: 'Проект слева. Всё нужное справа. Передвигайте разделитель, переключайте фокус по ⌥Tab — и у каждой папки будет своё место.', dualHint: 'объединить или разделить вкладки',
-      themeKicker: 'НАЙДИТЕ СВОЙ ЦВЕТ', themeTitle: 'Finder, который похож на вас.', themeCopy: '18 палитр. Независимые форма и цвет вкладок. Немного стекла — или что-то более спокойное.', mix: 'Сочетание палитр', gallery: 'Все возможности',
+      themeKicker: 'НАЙДИТЕ СВОЙ ЦВЕТ', themeTitle: 'Finder, который похож на вас.', themeCopy: '18 палитр. Независимые форма и цвет вкладок. Немного стекла — или что-то более спокойное.', mix: 'Сочетание палитр',
       detailShapes: '5 форм вкладок', detailGlass: 'Стекло и прозрачность', detailDensity: '3 варианта плотности',
       downloadKicker: 'НОВЫЙ ОБЛИК ПРИВЫЧНЫХ ПАПОК', downloadTitle: 'Ваш новый любимый Finder.', downloadCopy: 'Для Apple silicon. Внутри настоящего Finder. Бесплатно и с открытым исходным кодом.',
       releaseNote: 'Последняя сборка прямо из GitHub Releases.', noRelease: 'Первый релиз готовится. Следите за проектом на GitHub.', latest: 'Последняя версия',
       requirementsTitle: 'Перед установкой — важная деталь.', requirementsCopy: 'Finderium — экспериментальное приложение. Требуются macOS 27.2.1+, Apple silicon, отключённые SIP и Library Validation, а также параметр загрузки -arm64e_preview_abi. Эти изменения снижают защиту системы.',
       setup: 'Прочитайте инструкцию перед установкой →', footerCopy: 'Чуть больше возможностей. Прямо в Finder.',
-      chromiumAlt: 'Тёмная тема Chromium с плавным закруглением бокового меню', combineAlt: 'Тёмное окно Finder с лавандовой панелью вкладок', galleryAlt: 'Окна Finderium с синими, лавандовыми и стеклянными темами'
+      chromiumAlt: 'Тёмная тема Chromium с плавным закруглением бокового меню', combineAlt: 'Тёмное окно Finder с лавандовой панелью вкладок'
     }
   };
   const previews = {
     chromium: { file: 'Chromium.png', alt: 'chromiumAlt' },
     combine: { file: 'Combine-themes.png', alt: 'combineAlt' },
-    gallery: { file: 'Themes.png', alt: 'galleryAlt' },
     glacier: { file: 'theme/Glacier.png', label: 'Glacier' },
     pearl: { file: 'theme/Pearl.png', label: 'Pearl' },
     floating: { file: 'theme/Floating Glass.png', label: 'Floating Glass' },

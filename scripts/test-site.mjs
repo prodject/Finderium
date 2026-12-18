@@ -44,10 +44,10 @@ empty.tabs[1].handlers.click();
 assert.equal(empty.ids['theme-image'].src, 'assets/Combine-themes.png');
 assert.equal(empty.ids['theme-panel'].attributes['aria-labelledby'], 'tab-combine');
 empty.tabs[1].handlers.keydown({ key: 'ArrowRight', preventDefault() {} });
-assert.equal(empty.ids['theme-image'].src, 'assets/Themes.png');
+assert.equal(empty.ids['theme-image'].src, 'assets/theme/Glacier.png');
 assert.equal(empty.tabs[2].attributes['aria-selected'], 'true');
 
-for (const tab of empty.tabs.slice(3)) {
+for (const tab of empty.tabs.slice(2)) {
   tab.handlers.click();
   assert.ok(empty.ids['theme-image'].src.startsWith('assets/theme/'));
   assert.ok(empty.ids['theme-image'].alt.includes('Finderium'));
