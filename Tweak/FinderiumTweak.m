@@ -13,6 +13,34 @@ NSString *const FIFinderiumPreferencesSuite = @"com.finderium.shared";
 NSString *const FIStatusPath = @"/tmp/finderium.status";
 #endif
 
+#pragma mark - Finder application icon
+
+void FIUpdateFinderApplicationIcon(NSImage *replacement, BOOL enabled) {
+    static NSImage *original;
+    static BOOL applied;
+    if (enabled && replacement && !applied) {
+        original=[NSApp.applicationIconImage copy];
+        NSApp.applicationIconImage=replacement;
+        [NSApp.dockTile display];
+        applied=YES;
+    } else if (!enabled && applied) {
+        NSApp.applicationIconImage=original;
+        [NSApp.dockTile display];
+        original=nil;
+        applied=NO;
+    }
+}
+static void FIApplyFinderIconPreference(void) {
+    BOOL enabled=FIFlag(@"replaceFinderIcon",NO);
+    static NSImage *replacement;
+    if (enabled && !replacement) {
+        NSBundle *bundle=[NSBundle bundleForClass:FinderiumTabStrip.class];
+        NSURL *url=[bundle URLForResource:@"Finderium" withExtension:@"png"];
+        if (url) replacement=[[NSImage alloc] initWithContentsOfURL:url];
+    }
+    FIUpdateFinderApplicationIcon(replacement,enabled);
+}
+
 #pragma mark - Toolbar icon size
 
 @interface FinderiumToolbarImageState : NSObject
@@ -2036,6 +2064,7 @@ static void FIWriteServiceStatus(void) {
 
 void FIApplyPreferences(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    FIApplyFinderIconPreference();
     if (!FIFlag(@"serviceEnabled", YES)) FIRestoreAllToolbarIcons();
     if (!FIFlag(@"dualModeEnabled", YES) || !FIFlag(@"tabsEnabled", YES)) [FinderiumDualMode restoreAll];
     if (!FIFlag(@"cutPasteEnabled", YES)) FIClearCutIntent();
@@ -2088,6 +2117,7 @@ static void FIInstall(void) {
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification *note) {
+        FIUpdateFinderApplicationIcon(nil,NO);
         [FinderiumDualMode restoreAll];
     }];
     [center addObserverForName:NSApplicationDidBecomeActiveNotification

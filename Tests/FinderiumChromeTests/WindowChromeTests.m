@@ -782,8 +782,39 @@ static void TestFrostedLavenderPalette(void) {
     NSLog(@"Frosted Lavender: all 13 colors, both renderers, rows, text, selection and native restoration passed");
 }
 
+static BOOL IconImagesMatch(NSImage *a, NSImage *b) {
+    if (!a || !b) return a==b;
+    NSMutableArray<NSBitmapImageRep *> *images=[NSMutableArray array];
+    for (NSImage *image in @[a,b]) {
+        NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:32
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+        [image drawInRect:NSMakeRect(0,0,32,32) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+        [NSGraphicsContext restoreGraphicsState];
+        [images addObject:bitmap];
+    }
+    for (NSInteger y=8;y<=24;y+=8) for (NSInteger x=8;x<=24;x+=8)
+        if (ColorDifference([images[0] colorAtX:x y:y],[images[1] colorAtX:x y:y])>.06) return NO;
+    return YES;
+}
+
 static void TestToolbarIconSizing(void) {
     SetFlag(@"serviceEnabled", YES);
+    NSImage *originalApplicationIcon=NSApp.applicationIconImage;
+    NSString *projectRoot=[[[@__FILE__ stringByDeletingLastPathComponent] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+    NSImage *replacementIcon=[[NSImage alloc] initWithContentsOfFile:[projectRoot stringByAppendingPathComponent:@"icon/icon.png"]];
+    NSImage *otherIcon=[NSImage imageWithSystemSymbolName:@"star.fill" accessibilityDescription:nil];
+    FIUpdateFinderApplicationIcon(replacementIcon,YES);
+    Check(IconImagesMatch(NSApp.applicationIconImage,replacementIcon),@"Finder icon preference did not apply its image");
+    FIUpdateFinderApplicationIcon(otherIcon,YES);
+    Check(IconImagesMatch(NSApp.applicationIconImage,replacementIcon),@"Repeated refresh replaced the icon's original restore point");
+    FIUpdateFinderApplicationIcon(nil,NO);
+    Check(IconImagesMatch(NSApp.applicationIconImage,originalApplicationIcon),@"Disabling Finder icon replacement did not restore the original image");
+    FIUpdateFinderApplicationIcon(replacementIcon,YES);
+    SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
+    Check(IconImagesMatch(NSApp.applicationIconImage,originalApplicationIcon),@"Stopping service retained the replacement Finder icon");
+    SetFlag(@"serviceEnabled",YES);
     NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0,0,420,40)];
     NSImage *original = [[NSImage imageWithSystemSymbolName:@"square.grid.2x2" accessibilityDescription:@"Views"] copy];
     original.size = NSMakeSize(16,16);

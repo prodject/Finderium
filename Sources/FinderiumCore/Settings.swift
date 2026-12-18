@@ -114,6 +114,7 @@ public enum FinderiumDefaults {
 
     public static let service = "serviceEnabled"
     public static let serviceResumeOnLaunch = "serviceResumeOnLaunch"
+    public static let replaceFinderIcon = "replaceFinderIcon"
     /// Older installations only stored the extension's live enable flag.
     public static func shouldResumeService(in store: UserDefaults? = nil) -> Bool {
         let store = store ?? defaults()
@@ -154,6 +155,7 @@ public enum FinderiumDefaults {
             contentTint: false,
             tabColors: false,
             service: true,
+            replaceFinderIcon: false,
             tabs: true,
             dualMode: true,
             cutPaste: true,

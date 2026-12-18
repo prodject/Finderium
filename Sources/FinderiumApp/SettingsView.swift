@@ -83,6 +83,7 @@ final class SettingsViewController: NSViewController {
     private let generalPage = NSStackView()
     private let tabsPage = NSStackView()
     private let loginSwitch = NSSwitch()
+    private let finderIconSwitch = NSSwitch()
     private let automaticUpdates = NSButton(checkboxWithTitle: L("Automatically update"), target: nil, action: nil)
     private let updateButton = NSButton()
     private let updateLabel = NSTextField(wrappingLabelWithString: "")
@@ -183,6 +184,10 @@ final class SettingsViewController: NSViewController {
         loginApprovalButton.target = self
         loginApprovalButton.action = #selector(openLoginSettings)
         preferences.addArrangedSubview(loginApprovalButton)
+        finderIconSwitch.target = self
+        finderIconSwitch.action = #selector(finderIconChanged(_:))
+        finderIconSwitch.setAccessibilityLabel(L("Replace Finder icon with app icon"))
+        preferences.addArrangedSubview(NSStackView(views: [label(L("Replace Finder icon with app icon"), size: 13), NSView(), finderIconSwitch]))
         languagePopup.addItems(withTitles: AppLanguage.allCases.map(\.title))
         languagePopup.selectItem(at: AppLanguage.allCases.firstIndex(of: Localization.language) ?? 0)
         languagePopup.target = self
@@ -326,6 +331,10 @@ final class SettingsViewController: NSViewController {
         refresh()
     }
     @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
+    @objc private func finderIconChanged(_ sender: NSSwitch) {
+        FinderiumDefaults.set(sender.state == .on, for: FinderiumDefaults.replaceFinderIcon)
+        refresh()
+    }
     @objc private func automaticUpdatesChanged(_ sender: NSButton) {
         AppUpdater.shared.automatic = sender.state == .on
         refresh()
@@ -549,6 +558,7 @@ final class SettingsViewController: NSViewController {
         toolbarIconSlider?.integerValue = FinderiumDefaults.toolbarIconScale
         toolbarIconLabel?.stringValue = "\(FinderiumDefaults.toolbarIconScale)%"
         loginSwitch.state = LoginItem.enabled || LoginItem.needsApproval ? .on : .off
+        finderIconSwitch.state = FinderiumDefaults.flag(FinderiumDefaults.replaceFinderIcon) ? .on : .off
         loginApprovalButton.isHidden = !LoginItem.needsApproval
         automaticUpdates.state = AppUpdater.shared.automatic ? .on : .off
         updateButton.isEnabled = !AppUpdater.shared.busy && !installing

@@ -11,6 +11,8 @@ SDK="$(xcrun --show-sdk-path)"
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/Finderium.bundle/Contents/MacOS" "$BUILD/Finderium.osax/Contents/MacOS"
+mkdir -p "$BUILD/Finderium.bundle/Contents/Resources"
+cp -X "$ROOT/icon/icon.png" "$BUILD/Finderium.bundle/Contents/Resources/Finderium.png"
 
 FLAGS=(-arch arm64e -isysroot "$SDK" -fobjc-arc -fmodules -O2 -Wall -Wextra
        "-DFINDERIUM_RELEASE_VERSION=\"$FINDERIUM_VERSION\""
