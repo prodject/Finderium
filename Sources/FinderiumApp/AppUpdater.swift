@@ -12,9 +12,15 @@ final class AppUpdater {
     private var timer: Timer?
     private var extensionOperation = false
     private var pendingDirectory: URL?
+    private let session: URLSession
+    private let confirmation: ((String) -> Bool)?
     private(set) var busy = false
     private(set) var message = "Ready to check for updates."
     private(set) var detail = ""
+    init(session: URLSession = .shared, confirmation: ((String) -> Bool)? = nil) {
+        self.session = session
+        self.confirmation = confirmation
+    }
     var automatic: Bool {
         get { FinderiumDefaults.defaults().bool(forKey: Self.preference) }
         set {
@@ -72,7 +78,7 @@ final class AppUpdater {
                 request.timeoutInterval = 30
                 request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
                 request.setValue("Finderium/\(AppVersion.current)", forHTTPHeaderField: "User-Agent")
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await session.data(for: request)
                 guard let response = response as? HTTPURLResponse else { throw UpdateError(L("Invalid update response")) }
                 if response.statusCode == 404 { report("No published releases yet."); return }
                 guard response.statusCode == 200 else { throw UpdateError("GitHub HTTP \(response.statusCode)") }
@@ -89,8 +95,14 @@ final class AppUpdater {
                       let digest = asset.digest, digest.hasPrefix("sha256:"), digest.count == 71 else {
                     throw UpdateError(L("Release must include a Finderium DMG with a SHA-256 digest"))
                 }
+                let version = AppVersion.normalized(release.tag_name)!
+                report("Update available", detail: version)
+                guard confirmation?(version) ?? confirmInstallation(version: version) else {
+                    report("Update postponed.", detail: version)
+                    return
+                }
                 report("Downloading update…", detail: release.tag_name)
-                let (download, downloadResponse) = try await URLSession.shared.download(from: asset.browser_download_url)
+                let (download, downloadResponse) = try await session.download(from: asset.browser_download_url)
                 guard (downloadResponse as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError(L("Download failed")) }
                 let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("Finderium-update-\(UUID().uuidString)")
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -111,6 +123,18 @@ final class AppUpdater {
                 report("Update failed", detail: error.localizedDescription)
             }
         }
+    }
+
+    private func confirmInstallation(version: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = String(format: L("A new version of Finderium %@ is available."), version)
+        alert.informativeText = L("Would you like to install the update? Finderium will download it, replace the application, and restart.")
+        alert.addButton(withTitle: L("Install update"))
+        alert.addButton(withTitle: L("Later"))
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func terminationCancelled() {

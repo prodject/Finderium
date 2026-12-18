@@ -13,7 +13,7 @@
 Finderium extends the real Finder window. Your folders, selections, navigation, and file operations stay in Finder; a menu bar app brings the settings and service controls together.
 
 > [!IMPORTANT]
-> **Experimental · Version 1.33.** Finderium uses private Finder integration and requires changes to macOS security settings: SIP disabled, Library Validation disabled, and the `-arm64e_preview_abi` boot argument. Builds are locally signed and not notarized. Compatibility should be checked after macOS updates.
+> **Experimental · Version 1.34.** Finderium uses private Finder integration and requires changes to macOS security settings: SIP disabled, Library Validation disabled, and the `-arm64e_preview_abi` boot argument. Builds are locally signed and not notarized. Compatibility should be checked after macOS updates.
 
 ## At a glance
 
@@ -96,7 +96,7 @@ The app is created at `build/Finderium.app`. To also create a disk image:
 ./scripts/build-app.sh --dmg
 ```
 
-The release image is written to `build/Finderium-v.1.33.dmg`.
+The release image is written to `build/Finderium-v.1.34.dmg`.
 
 <details>
 <summary><strong>Installation paths and command-line installation</strong></summary>
@@ -214,7 +214,7 @@ Finderium remembers your last **Start service / Stop service** choice. Quitting 
 
 The app checks both installed Finder components against the copies bundled with the app, and checks the loaded component build when Finderium is already running. A different or incomplete installation triggers an update offer at launch. Extension updates still require administrator authorization and restart Finder.
 
-Automatic app updates are opt-in. When enabled, Finderium checks on launch and every six hours; **Check now** performs the same check manually and installs a newer release immediately. The updater uses the latest public stable release from [prodject/Finderium](https://github.com/prodject/Finderium/releases). A missing repository or release is shown as “No published releases yet.” Network, rate-limit and download failures are reported in Settings.
+Automatic app updates are opt-in. When enabled, Finderium checks on launch and every six hours; **Check now** performs the same check manually. When a newer version is available, Finderium asks whether to install it. **Install update** starts the download and installation; **Later** leaves the app unchanged and downloads nothing. The next scheduled or manual check can offer the update again. The updater uses the latest public stable release from [prodject/Finderium](https://github.com/prodject/Finderium/releases). A missing repository or release is shown as “No published releases yet.” Network, rate-limit and download failures are reported in Settings.
 
 </details>
 
@@ -245,6 +245,7 @@ FINDERIUM_TEST_STOCK_LAYOUT_ONLY=1 ./scripts/test-chrome.sh
 ./scripts/test-dual.sh
 ./scripts/test-reopen.sh
 ./scripts/test-service.sh
+./scripts/test-updater.sh
 FINDERIUM_TEST_ALTERNATIVE=1 ./scripts/test-dual.sh
 ./scripts/test-cut-paste.sh
 ```
@@ -273,8 +274,8 @@ When reporting a problem, include the macOS and Finder versions, Finderium versi
 Release publishing requirements:
 
 - Set `FINDERIUM_VERSION` and increment `FINDERIUM_BUILD` in `version.env` before building. The build stamps the same identity into the app and both Finder components. `Package.swift` must match `FINDERIUM_MIN_MACOS` when changing the supported OS.
-- Publish a stable GitHub Release tagged `v1.33` or `1.33` (or, for example, `v1.34.0` for a later version). Drafts and prereleases are excluded.
-- Attach the generated `Finderium-v.1.33.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.33.dmg` and `Finderium-1.33.dmg`. The asset version must match the release tag and the app version.
+- Publish a stable GitHub Release tagged `v1.34` or `1.34` (or, for example, `v1.35.0` for a later version). Drafts and prereleases are excluded.
+- Attach the generated `Finderium-v.1.34.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.34.dmg` and `Finderium-1.34.dmg`. The asset version must match the release tag and the app version.
 - GitHub's release asset metadata must include its `sha256:` digest. Finderium verifies the complete download against it, mounts the DMG read-only, checks the app identity, version, minimum OS and code-signature integrity, and copies out the app before detaching the image. Current builds use ad hoc signing; this is integrity verification, not Developer ID publisher authentication.
 
 The updater waits for Finderium to stop its service and exit, replaces `/Applications/Finderium.app`, and relaunches it with the previous service state. macOS requests administrator authorization when the destination is not writable. A previous app copy is retained during replacement and restored if a replacement command fails. Update-helper output is saved to `~/Library/Logs/Finderium-update.log`. The new app offers to update the separately installed Finder extension.
