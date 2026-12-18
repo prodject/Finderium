@@ -166,7 +166,7 @@ static void FIApplyNativeToolbarIconScale(NSWindow *window) {
 BOOL FIFlag(NSString *key, BOOL fallback) {
     if (![key isEqualToString:@"serviceEnabled"] && !FIFlag(@"serviceEnabled", YES)) return NO;
     if (FIPaletteIsFlat(FIDesign(@"finderDesign")) &&
-        [@[@"liquidGlassEnabled",@"clearGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled"] containsObject:key] &&
+        [@[@"liquidGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled"] containsObject:key] &&
         !FIFlag(@"alternativeAppearanceEnabled",NO)) return NO;
     CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)FIFinderiumPreferencesSuite);
@@ -522,7 +522,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
     BOOL glass=FIFlag(@"liquidGlassEnabled",NO) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
     BOOL translucent=glass || FITransparentBackground();
     BOOL decorated=translucent || FIFlag(@"contentTintEnabled",NO);
-    window.opaque=FIPaletteIsFlat(theme) ? YES : translucent ? NO : state.opaque;
+    window.opaque=translucent ? NO : state.opaque;
     window.backgroundColor=translucent ? NSColor.clearColor : content;
     NSColor *fileBackground=decorated ? NSColor.clearColor : content;
     NSView *root = window.contentView.superview;
@@ -630,6 +630,9 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
         surface.autoresizingMask = NSViewNotSizable;
         surface.hidden = NSIsEmptyRect(panel);
         surface.glass.hidden=!(glass && [role isEqual:@"Content"]);
+        // The tint and blur must fade together. Otherwise a 100% transparent
+        // tint still leaves an almost opaque system material behind the files.
+        surface.glass.alphaValue=FITransparentBackground() ? FIBackgroundOpacity() : 1;
         surface.role = role;
         surface.sidebar = [role isEqual:@"Sidebar"];
         surface.theme = [role isEqual:@"Tab strip"] ? FIDesign(@"tabDesign") : theme;
@@ -725,7 +728,8 @@ static void FIApplyDetailedPalette(NSWindow *window) {
                     row.backgroundColor = FIPaletteColor(theme,sidebar && FIPaletteHasRole(theme,@"Sidebar selection") ? @"Sidebar selection" : @"Selection");
                 } else if (!sidebar) {
                     NSString *role = index % 2 ? @"Alternating row" : @"Content";
-                    row.backgroundColor = [FIPaletteColor(theme,role) colorWithAlphaComponent:FIBackgroundOpacity()];
+                      row.backgroundColor = FITransparentBackground() ? NSColor.clearColor :
+                          [FIPaletteColor(theme,role) colorWithAlphaComponent:FIBackgroundOpacity()];
                 }
             }
         } else if ([view isKindOfClass:NSTextField.class]) {

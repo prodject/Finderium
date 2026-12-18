@@ -126,13 +126,18 @@ public enum FinderiumDefaults {
 
     public static func registerDefaults() {
         let store = defaults()
+        // The appearance switch has been retired. Do not retain a hidden
+        // renderer selection that disables the visible effect controls.
+        if store.bool(forKey: alternativeAppearance) {
+            store.set(false, forKey: alternativeAppearance)
+            store.synchronize()
+        }
         if store.object(forKey: tabShape) == nil {
             store.set(FinderiumTabShape.legacy(design(for: tabDesign)).rawValue, forKey: tabShape)
             store.synchronize()
         }
         store.register(defaults: [
             interfaceDensity: FinderiumDensity.default.rawValue,
-            alternativeAppearance: false,
             liquidGlass: false,
             clearGlass: false,
             transparencyPercent: 60,

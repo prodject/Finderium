@@ -45,7 +45,7 @@ static inline CGFloat FIBackgroundOpacity(void) {
     if (!FITransparentBackground()) return FIFlag(@"liquidGlassEnabled",NO) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? .82 : 1;
     id value=CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("transparencyPercent"),(__bridge CFStringRef)FIFinderiumPreferencesSuite));
     CGFloat percent=[value isKindOfClass:NSNumber.class] ? [value doubleValue] : 60;
-    return 1-MIN(100,MAX(0,percent))/100;
+    return 1-MIN(100,MAX(0,percent))/200;
 }
 static inline BOOL FIDesignDark(NSString *theme) {
     NSColor *color = [FIPaletteColor(theme, @"Content") colorUsingColorSpace:NSColorSpace.sRGBColorSpace];

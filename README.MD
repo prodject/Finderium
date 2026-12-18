@@ -33,15 +33,13 @@ Finder handles conflicts, permissions, dialogs, and undo. Changing the clipboard
 - Interface density: **Compact** (34 pt tabs / 40 pt toolbar), **Default** (42 / 48 pt), and **Comfortable** (46 / 56 pt). Density applies independently of the color palette and tab shape.
 
 - **18 appearance presets**, including Chromium, Glacier, Pearl, Obsidian, Candy, Mist, Aurora, Twilight, and Spectrum.
-- **Chromium** uses 19 color roles and is dark and opaque by default, without Finderium blur, glass or gradients. Incompatible effect controls are disabled while preserving their values. Alternative appearance can be enabled explicitly, including with Chromium. Native toolbar groups, view-mode controls and search-field bezels retain their AppKit appearance and layout.
+- **Chromium** uses 19 color roles and is dark and opaque by default. Its file background supports the transparency control. Incompatible blur and tint controls are disabled while preserving their values. Native toolbar groups, view-mode controls and search-field bezels retain their AppKit appearance and layout.
 - Independent tab **shape** and **color**: Chromium, Compact, Capsule, Slanted, and Rounded shapes can be combined with a palette.
 - A Finder-wide palette sets window and tab colors; tab colors can then be overridden separately.
 - **Frosted Lavender** includes dedicated colors for inactive tabs, sidebar gradient, selection, alternating rows, text, separators and blue accents. Its previous saved theme identifier is preserved.
-- Optional Liquid Glass blur and a separate **0–100% transparency** control.
+- Optional Liquid Glass blur and a separate **0–100 transparency scale**, corresponding to 0–50% background transparency. Text and selection remain visible.
 - Optional file-area coloring and toolbar coloring, with adjustable toolbar color intensity.
 - Toolbar icon size from **80–125%**, with adaptive fitting inside native buttons and a **100%** reset to the larger default glyph size. Back/forward and the current folder name lead the content area, with the other tools aligned after a flexible gap. Applies to Finder and Dual Mode toolbars; stopping the service restores native images and layout.
-- An alternative appearance with the earlier gradients, glass, and glow effects. Tab shapes, blur, and transparency remain adjustable in this mode. Newer palettes map to the closest earlier style.
-- Subtle sidebar tinting in the alternative appearance, while preserving native layout and input handling.
 - Thin file-list separators and hover/selection animations, with system accessibility preferences taken into account.
 
 ## Requirements

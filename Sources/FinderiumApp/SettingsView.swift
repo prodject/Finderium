@@ -69,7 +69,6 @@ final class SettingsViewController: NSViewController {
     private var designs: [String: NSPopUpButton] = [:]
     private var densityPopup: NSPopUpButton?
     private var shapePopup: NSPopUpButton?
-    private let flatAppearanceNote = NSTextField(wrappingLabelWithString: L("Chromium uses an opaque dark palette without blur, glass or gradients. Effect preferences are preserved for other themes."))
     private var toolbarIconSlider: NSSlider?
     private var toolbarIconLabel: NSTextField?
     private var toolbarTintRow: NSStackView?
@@ -211,8 +210,6 @@ final class SettingsViewController: NSViewController {
 
         let tabs = vertical(spacing: 0)
         addSectionTitle(L("Вкладки"), to: tabs)
-        addToggle(L("Использовать альтернативный вид"), detail: L("Прежние материалы, градиенты и свечение. Форму вкладок и прозрачность можно менять."), key: FinderiumDefaults.alternativeAppearance, to: tabs)
-        addSeparator(to: tabs)
         addDesign(L("Дизайн Finder"), key: FinderiumDefaults.finderDesign, to: tabs)
         addSeparator(to: tabs)
         addDensity(to: tabs)
@@ -225,10 +222,6 @@ final class SettingsViewController: NSViewController {
         tabs.addArrangedSubview(paletteNote)
         paletteNote.widthAnchor.constraint(equalTo: tabs.widthAnchor).isActive = true
         addSeparator(to: tabs)
-        flatAppearanceNote.font = .systemFont(ofSize: 11)
-        flatAppearanceNote.textColor = .secondaryLabelColor
-        tabs.addArrangedSubview(flatAppearanceNote)
-        flatAppearanceNote.widthAnchor.constraint(equalTo: tabs.widthAnchor).isActive = true
         addToggle("Liquid Glass", detail: L("Размытие под областью файлов. Прозрачность настраивается отдельно."), key: FinderiumDefaults.liquidGlass, to: tabs)
         addSeparator(to: tabs)
         addToggle(L("Прозрачный фон"), detail: L("Включает прозрачность области файлов независимо от Liquid Glass."), key: FinderiumDefaults.clearGlass, to: tabs)
@@ -563,24 +556,21 @@ final class SettingsViewController: NSViewController {
         extensionVersionLabel.stringValue = "\(L("Extension version")): \(Installer.installedExtensionVersion)" + (Installer.extensionNeedsUpdate ? " · " + L("Update required") : "")
         updateLabel.stringValue = L(AppUpdater.shared.message) + (AppUpdater.shared.detail.isEmpty ? "" : " · " + AppUpdater.shared.detail)
         let flat = FinderiumDefaults.design(for: FinderiumDefaults.finderDesign).usesFlatAppearance
-        let alternative = FinderiumDefaults.flag(FinderiumDefaults.alternativeAppearance)
-        let fixed = flat && !alternative
-        flatAppearanceNote.isHidden = !fixed
-        switches[FinderiumDefaults.alternativeAppearance]?.isEnabled = true
+        let fixed = flat
         shapePopup?.isEnabled = true
-        switches[FinderiumDefaults.toolbarTint]?.isEnabled = !alternative
-        toolbarTintRow?.isHidden = fixed || alternative || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
+        switches[FinderiumDefaults.toolbarTint]?.isEnabled = true
+        toolbarTintRow?.isHidden = fixed || !FinderiumDefaults.flag(FinderiumDefaults.toolbarTint)
         toolbarTintSlider?.integerValue = FinderiumDefaults.toolbarTintIntensity
         toolbarTintLabel?.stringValue = "\(FinderiumDefaults.toolbarTintIntensity)%"
         transparencySlider?.isEnabled = true
         switches[FinderiumDefaults.liquidGlass]?.isEnabled = true
         switches[FinderiumDefaults.clearGlass]?.isEnabled = true
         for key in [FinderiumDefaults.contentTint, FinderiumDefaults.tabColors] {
-            switches[key]?.isEnabled = !alternative
+            switches[key]?.isEnabled = true
         }
         densityPopup?.selectItem(at: FinderiumDensity.allCases.firstIndex(of: FinderiumDefaults.density) ?? 1)
         shapePopup?.selectItem(at: FinderiumTabShape.allCases.firstIndex(of: FinderiumDefaults.shape) ?? 0)
-        transparencyRow?.isHidden = fixed || !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
+        transparencyRow?.isHidden = !FinderiumDefaults.flag(FinderiumDefaults.clearGlass)
         transparencySlider?.integerValue = FinderiumDefaults.transparency
         transparencyLabel?.stringValue = "\(FinderiumDefaults.transparency)%"
         for (key, popup) in designs {
@@ -600,12 +590,11 @@ final class SettingsViewController: NSViewController {
         uninstallButton.isEnabled = Installer.isInstalled && !installing && !AppUpdater.shared.busy
         for (key, toggle) in switches { toggle.state = FinderiumDefaults.flag(key) ? .on : .off }
         if fixed {
-            for key in [FinderiumDefaults.liquidGlass, FinderiumDefaults.clearGlass,
+            for key in [FinderiumDefaults.liquidGlass,
                         FinderiumDefaults.toolbarTint, FinderiumDefaults.contentTint] {
                 switches[key]?.state = .off
                 switches[key]?.isEnabled = false
             }
-            transparencySlider?.isEnabled = false
         }
         switches[FinderiumDefaults.compactTabs]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.hideNativeTabBar]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)

@@ -641,7 +641,10 @@ static void TestChromiumPalette(void) {
     CFPreferencesSetAppValue(CFSTR("tabDesign"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
     SetFlag(@"serviceEnabled",YES); SetFlag(@"tabsEnabled",YES);
     SetFlag(@"alternativeAppearanceEnabled",NO);
-    NSArray *effects=@[@"clearGlassEnabled",@"liquidGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled"];
+    SetFlag(@"clearGlassEnabled",YES);
+    Check(FIFlag(@"clearGlassEnabled",NO),@"Flat palettes block explicit transparency");
+    SetFlag(@"clearGlassEnabled",NO);
+    NSArray *effects=@[@"liquidGlassEnabled",@"contentTintEnabled",@"toolbarTintEnabled"];
     for (NSString *key in effects) {
         SetFlag(key,YES);
         Check(!FIFlag(key,YES),@"Chromium enabled an incompatible effect");
@@ -1065,19 +1068,33 @@ int main(int argc, const char *argv[]) {
             }
             CFPreferencesSetAppValue(CFSTR("tabShape"),CFSTR("chromium"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
             SetFlag(@"clearGlassEnabled",YES);
-            for (NSNumber *percent in @[@0,@25,@60,@100]) {
+            NSString *opacityTheme=[FIDesign(@"finderDesign") copy];
+            for (NSString *design in @[@"chromium",@"classicLightRU",@"obsidian"]) {
+              CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)design,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+              for (NSNumber *glass in @[@NO,@YES]) {
+                SetFlag(@"liquidGlassEnabled",glass.boolValue);
+                for (NSNumber *percent in @[@0,@25,@60,@100]) {
                 CFPreferencesSetAppValue(CFSTR("transparencyPercent"),(__bridge CFNumberRef)percent,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
                 FIApplyPreferences(); Settle();
-                CGFloat expected=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 1-percent.doubleValue/100;
+                CGFloat expected=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 1-percent.doubleValue/200;
                 Check(fabs(FIBackgroundOpacity()-expected)<.001,@"Transparency percentage is incorrect");
                 if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
                     Check(!host.opaque && !fileScroll.drawsBackground && fileTable.backgroundColor.alphaComponent==0,@"Transparency requires Liquid Glass or is hidden by a file container");
                 }
-                NSString *shot=[NSString stringWithFormat:@"transparency-%@.png",percent];
+                NSString *shot=[NSString stringWithFormat:@"%@-glass-%d-transparency-%@.png",design,glass.boolValue,percent];
                 Snapshot(host,shot,output);
                 NSColor *pixel=SampleBackground(host,[output stringByAppendingPathComponent:shot],NSMakePoint(900,80));
-                Check(fabs(pixel.alphaComponent-expected)<.12,@"Rendered content opacity does not follow the percentage");
+                CGFloat renderedExpected=glass.boolValue && FIFlag(@"liquidGlassEnabled",NO) ? 1-(1-expected)*(1-expected) : expected;
+                Check(fabs(pixel.alphaComponent-renderedExpected)<.12,[NSString stringWithFormat:@"Rendered opacity mismatch: %@ glass=%@ slider=%@ actual=%.3f expected=%.3f",design,glass,percent,pixel.alphaComponent,renderedExpected]);
+                if (percent.intValue==100 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
+                    NSView *surface=Find(host.contentView,@"FinderiumDesignSurface");
+                    Check(((NSView *)[surface valueForKey:@"glass"]).alphaValue==.5,@"Maximum slider value did not cap blur transparency at 50%");
+                }
+                }
+              }
             }
+            CFPreferencesSetAppValue(CFSTR("finderDesign"),(__bridge CFStringRef)opacityTheme,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+            SetFlag(@"liquidGlassEnabled",NO);
             SetFlag(@"clearGlassEnabled",NO);
             FIApplyPreferences(); Settle();
             // Decorative background modes are independent and fully reversible.
@@ -1267,7 +1284,7 @@ int main(int argc, const char *argv[]) {
                     if (allowed) {
                         Check(alpha<=previousAlpha+.02,@"Alternative transparency is not monotonic");
                         if (percent.intValue==0) Check(alpha>.95,@"Alternative 0% transparency is not opaque");
-                        if (percent.intValue==100) Check(alpha<.05,@"Alternative 100% transparency is still opaque");
+                        if (percent.intValue==100) Check(alpha>=.45 && alpha<.9,@"Alternative transparency exceeded its 50% cap or remained opaque");
                     }
                     previousAlpha=alpha;
                 }
