@@ -5,7 +5,7 @@
   <p align="center">Tabs, two folders side by side, and a look of your own — inside macOS Finder.</p>
   <p align="center"><strong>macOS 27.2.1+</strong> · <strong>Apple silicon</strong> · <strong>English / Русский</strong></p>
   <p align="center"><a href="#dual-mode">Dual Mode</a> · <a href="#themes">Themes</a> · <a href="#getting-started">Getting started</a> · <a href="#keyboard-shortcuts">Shortcuts</a></p>
-  <p align="center"><a href="README-RU.MD">Описание на русском</a></p>
+  <p align="center"><a href="https://prodject.github.io/Finderium/">Website</a> · <a href="README-RU.MD">Описание на русском</a></p>
 </div>
 
 ![Finderium themes, from dark blue to lavender and glass](Illustration/Themes.png)

@@ -5,7 +5,7 @@
   <p align="center">Вкладки, две папки рядом и оформление на свой вкус — прямо в Finder macOS.</p>
   <p align="center"><strong>macOS 27.2.1+</strong> · <strong>Apple silicon</strong> · <strong>English / Русский</strong></p>
   <p align="center"><a href="#dual-mode">Dual Mode</a> · <a href="#темы">Темы</a> · <a href="#начало-работы">Начало работы</a> · <a href="#горячие-клавиши">Горячие клавиши</a></p>
-  <p align="center"><a href="README.md">English description</a></p>
+  <p align="center"><a href="https://prodject.github.io/Finderium/">Сайт</a> · <a href="README.md">English description</a></p>
 </div>
 
 ![Темы Finderium: от тёмно-синей до лавандовой и стеклянной](Illustration/Themes.png)
