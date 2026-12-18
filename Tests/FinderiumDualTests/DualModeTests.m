@@ -465,6 +465,24 @@ int main(void) {
             Check(![FinderiumDualMode isDualForWindow:host], @"Pair state survived unpair");
             Check(host.toolbar==originalToolbar && host.toolbar.visible && FINativeToolbarView(host).alphaValue==1,@"Unpair did not restore the common native toolbar");
 
+            // Cmd-U must also work in ordinary, non-maximized Finder windows.
+            for (NSNumber *width in @[@640, @800, @959]) {
+                NSRect frame=host.frame; frame.size.width=width.doubleValue;
+                [host setFrame:frame display:YES]; Settle();
+                [host makeFirstResponder:left.view];
+                NSEvent *shortcut=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                    modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:host.windowNumber context:nil
+                    characters:@"u" charactersIgnoringModifiers:@"u" isARepeat:NO keyCode:32];
+                Check(FIHandleKeyEvent(shortcut,host)==nil && [FinderiumDualMode isDualForWindow:host],
+                    [NSString stringWithFormat:@"Cmd-U ignored an ordinary %@-point window",width]);
+                Settle(); Geometry(host,left.view,right.view);
+                Check(!(host.styleMask & NSWindowStyleMaskFullScreen),@"Dual Mode entered fullscreen");
+                Check(NSWidth(host.contentLayoutRect)>=MIN(960,NSWidth(host.screen.visibleFrame))-.5,
+                    @"Dual Mode did not make room for both panes");
+                Check(FIHandleKeyEvent(shortcut,host)==nil && ![FinderiumDualMode isDualForWindow:host],
+                    @"Cmd-U did not restore ordinary tabs");
+                Settle();
+            }
             // A second round verifies that method hooks and state are reusable.
             Check([FinderiumDualMode toggleForWindow:host], @"Second pairing failed");
             Geometry(host, left.view, right.view);

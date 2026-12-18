@@ -354,7 +354,7 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     if (!FIFlag(@"dualModeEnabled", YES)) return NO;
     NSWindow *second = [self neighborForWindow:host];
     // Do not take a separate window when the group has no adjacent tab.
-    if (!second || host.attachedSheet || second.attachedSheet || NSWidth(host.contentLayoutRect) < 960) return NO;
+    if (!second || host.attachedSheet || second.attachedSheet) return NO;
     FinderiumBorrowedPane *left = [self preparePane:host];
     FinderiumBorrowedPane *right = [self preparePane:second];
     if (!left || !right || ![host.windowController respondsToSelector:NSSelectorFromString(@"setActiveContainer:")]) return NO;
@@ -375,6 +375,16 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     pair.split = split;
     [FIPairs() setObject:pair forKey:host];
     @try {
+        // A normal Finder window is often narrower than two comfortable panes.
+        // Make room instead of silently ignoring the Dual Mode shortcut.
+        NSRect visible = (host.screen ?: NSScreen.mainScreen).visibleFrame;
+        NSRect frame = host.frame;
+        CGFloat extraWidth = MAX(0, 960 - NSWidth(host.contentLayoutRect));
+        if (extraWidth > 0 && NSWidth(visible) > 0) {
+            frame.size.width = MIN(NSWidth(visible), NSWidth(frame) + extraWidth);
+            frame.origin.x = MAX(NSMinX(visible), MIN(NSMinX(frame), NSMaxX(visible) - NSWidth(frame)));
+            [host setFrame:frame display:YES];
+        }
         if (![self installPane:left] || ![self installPane:right]) {
             [self restorePair:pair closing:nil activate:NO];
             return NO;
