@@ -1,101 +1,189 @@
-# Finderium
+<div align="center">
+  <img src="icon/icon.png" width="104" alt="Finderium app icon">
+  <h1>Finderium</h1>
+  <p><strong>A familiar Finder. More room to work.</strong></p>
+  <p>Tabs, two folders side by side, and a look of your own — inside macOS Finder.</p>
+  <p><strong>macOS 27.2.1+</strong> · <strong>Apple silicon</strong> · <strong>English / Русский</strong></p>
+  <p><a href="#dual-mode">Dual Mode</a> · <a href="#themes">Themes</a> · <a href="#getting-started">Getting started</a> · <a href="#keyboard-shortcuts">Shortcuts</a></p>
+  <p><a href="README-RU.MD">Описание на русском</a></p>
+</div>
 
-<img src="icon/icon.png" width="96" alt="Finderium icon">
+![Finderium themes, from dark blue to lavender and glass](Illustration/Themes.png)
 
-**Tabs, dual-pane browsing, and customizable appearance inside macOS Finder.**
+Finderium extends the real Finder window. Your folders, selections, navigation, and file operations stay in Finder; a menu bar app brings the settings and service controls together.
 
-Finderium extends the real Finder window. Folder views, navigation, selections, and file operations stay in Finder, with a menu bar app for settings and service controls.
+> [!IMPORTANT]
+> **Experimental · Version 1.31.** Finderium uses private Finder integration and requires changes to macOS security settings: SIP disabled, Library Validation disabled, and the `-arm64e_preview_abi` boot argument. Builds are locally signed and not notarized. Compatibility should be checked after macOS updates.
 
-**Status:** experimental, locally signed builds. Current development version: **1.30**. The target platform is **macOS 27.2.1 or later on Apple silicon**. Finder and AppKit integration relies on private behavior, so compatibility needs to be checked after macOS updates.
+## At a glance
 
-## Features
+| Make space | Make it yours | Keep your workflow |
+| --- | --- | --- |
+| Reorderable tabs and **Dual Mode** | **18 appearance presets** | Native Finder folder views |
+| Two folders in one tab with **⌘U** | Independent tab shapes and colors | **⌘X / ⌘V** to move files |
+| Separate controls for each pane | Glass, tint, and transparency | Finder handles dialogs and undo |
 
-### Tabs
+## Dual Mode
 
-- A custom tab bar backed by Finder's native window tab groups.
-- Folder icons, titles, close buttons, and a new-tab button using Finder's own command.
-- Drag to reorder tabs within a window, with animated movement and scrolling when tabs overflow.
-- Compact tabs, optional color markers, and keyboard navigation.
-- Reopen a recently closed folder tab.
+**Two folders. One tab.** Press **⌘U** to combine neighboring tabs into a pair, then press it again to return to ordinary tabs.
 
-### Dual Mode
+![Finderium Dual Mode with Projects and Applications side by side](Illustration/Chromium-dual.png)
 
-Combine two neighboring Finder tabs into one tab with two independent folder panes. Each pane retains its native folder view, selection, navigation, and view mode. Resize the divider, click a pane or use a shortcut to switch focus, and split the pair back into ordinary tabs when finished. The right pane places its sidebar at the outer edge. The native toolbar stays attached to its window while the pane controls cover its row. Each pane has its own glass control groups, native navigation actions and search. Switching tabs restores the native toolbar presentation without changing Finder’s toolbar/sidebar configuration.
+Each pane has its own navigation, view controls, search, and selection. Resize the divider to suit the task, click a pane to work in it, or use **⌥Tab** to switch focus. Sidebars sit at the outer edges, leaving the two file views together in the middle.
 
-### Cut and paste
+Dual Mode works in ordinary windows too: Finderium widens a narrow window when needed to make room for both panes.
 
-Use **Command-X** to mark selected files for a move and **Command-V** to invoke Finder's native move command. Files stay in place until pasting. A menu bar indicator shows the pending cut count, and supported file views dim the marked items.
+## Themes
 
-Finder handles conflicts, permissions, dialogs, and undo. Changing the clipboard, copying again, pressing Escape, or disabling the feature clears the pending cut state. Text editing and rename fields retain their normal keyboard behavior.
+Choose a Finder-wide palette, then adjust the tabs independently. Go from dark Chromium and Obsidian to Pearl, Glacier, Candy, or Frosted Lavender; explore Aurora, Twilight, and Spectrum for more color.
 
-### Appearance
+### Chromium
 
-- Interface density: **Compact** (34 pt tabs / 40 pt toolbar), **Default** (42 / 48 pt), and **Comfortable** (46 / 56 pt). Density applies independently of the color palette and tab shape.
+A quiet dark palette, flowing sidebar corners, and familiar native controls. Opaque by default, with optional background transparency.
 
-- **18 appearance presets**, including Chromium, Glacier, Pearl, Obsidian, Candy, Mist, Aurora, Twilight, and Spectrum.
-- **Chromium** uses 19 color roles and is dark and opaque by default. Its file background supports the transparency control. Incompatible blur and tint controls are disabled while preserving their values. Native toolbar groups, view-mode controls and search-field bezels retain their AppKit appearance and layout.
-- Independent tab **shape** and **color**: Chromium, Compact, Capsule, Slanted, and Rounded shapes can be combined with a palette.
-- A Finder-wide palette sets window and tab colors; tab colors can then be overridden separately.
-- **Frosted Lavender** includes dedicated colors for inactive tabs, sidebar gradient, selection, alternating rows, text, separators and blue accents. Its previous saved theme identifier is preserved.
-- Optional Liquid Glass blur and a separate **0–100 transparency scale**, corresponding to 0–50% background transparency. Text and selection remain visible.
-- Optional file-area coloring and toolbar coloring, with adjustable toolbar color intensity.
-- Toolbar icon size from **80–125%**, with adaptive fitting inside native buttons and a **100%** reset to the larger default glyph size. Back/forward and the current folder name lead the content area, with the other tools aligned after a flexible gap. Applies to Finder and Dual Mode toolbars; stopping the service restores native images and layout.
-- Thin file-list separators and hover/selection animations, with system accessibility preferences taken into account.
+![Chromium theme with a curved sidebar and custom Finder tabs](Illustration/Chromium.png)
 
-## Requirements
+### Mix your own
 
-- Apple silicon Mac. The injected component is currently built for **arm64e**.
-- Target system: **macOS 27.2.1+**. The app and Finder components declare the same deployment minimum.
-- Recent Xcode or Command Line Tools with Swift and a macOS SDK containing the required AppKit/Liquid Glass APIs.
-- Administrator access to install the Finder component.
-- The current injection method requires **SIP disabled** and the **`-arm64e_preview_abi` boot argument**. The installer does not configure these prerequisites.
+Keep the window palette you like and give the tabs a different color. Tab shapes — **Chromium, Compact, Capsule, Slanted, and Rounded** — are independent of the palette too.
 
-Disabling SIP reduces system protection. This experimental integration is intended for a development/test setup where those requirements are understood. Finderium is not an Apple-supported Finder Sync extension and is not distributed as a notarized app.
+![A dark Finder window combined with lavender tabs](Illustration/Combine-themes.png)
 
-## Build and install
+| Setting | Options |
+| --- | --- |
+| Appearance | 18 presets for window and tab colors |
+| Density | Compact, Default, Comfortable |
+| Tab shape | Chromium, Compact, Capsule, Slanted, Rounded |
+| Background | Optional Liquid Glass and a 0–100 transparency slider, mapped to 0–50% transparency |
+| Color | Separate file-area and toolbar tint controls, where supported by the palette |
+| Toolbar icons | 80–125%, with a reset to 100% |
 
-Clone or download the repository, then run from its root:
+Thin list separators and hover/selection animations complete the appearance. System accessibility preferences are respected; incompatible effects are disabled for the selected palette while their settings are preserved.
+
+## More everyday details
+
+- **Tabs that stay organized.** Drag to reorder, scroll through overflowing tabs, choose compact tabs or color markers, and reopen a recently closed folder tab.
+- **Cut and paste for files.** Use **⌘X** to mark a selection and **⌘V** to move it through Finder. Files stay in place until pasting; a menu bar indicator shows the pending cut count, and supported views dim the marked files.
+- **Finder stays in charge.** Conflicts, permissions, dialogs, and undo use Finder’s native behavior. Copying again, changing the clipboard, or disabling cut/paste clears the pending move. Rename fields and text editing keep their normal shortcuts.
+- **Controls within reach.** Manage the service, launch at login, language, and optional app updates from the menu bar app.
+
+## Getting started
+
+### Use the built app
+
+**Finderium.app is self-contained:** its installer and both Finder components are bundled inside. A second Mac does not need the source checkout or Xcode to run it.
+
+1. Copy `Finderium.app` to **Applications** on an Apple silicon Mac running **macOS 27.2.1 or later**.
+2. Open it and follow the startup checks. **SIP must be disabled manually in macOS Recovery.** Once SIP is disabled, Finderium offers administrator-authorized actions to disable Library Validation and add `-arm64e_preview_abi`, preserving existing boot arguments.
+3. Restart the Mac after changing Library Validation or boot arguments. Finderium checks that the boot argument is active in the current session.
+4. Open Finderium settings, choose **Install/Update extension**, then **Start service**. Installation requests administrator authorization and restarts Finder.
+
+Unknown prerequisite states block startup. Because the app is not notarized, Gatekeeper may also block its first launch.
+
+### Build from source
+
+Building requires recent Xcode or Command Line Tools with Swift and a macOS SDK containing the required AppKit/Liquid Glass APIs.
 
 ```sh
 ./scripts/build-app.sh
 open build/Finderium.app
 ```
 
-In the menu bar app, open settings and choose **Install/Update extension**, then start the service. Installation requests administrator privileges and restarts Finder. Settings and the menu bar support English (default) and Russian, selectable without restarting the app.
+The app is created at `build/Finderium.app`. To also create a disk image:
 
-The build script creates a self-contained, locally signed app at `build/Finderium.app`, including its installer and Finder components, and, with `./scripts/build-app.sh --dmg`, a release image at `build/Finderium-v.1.30.dmg`. It recreates the `build/` directory on each build.
+```sh
+./scripts/build-app.sh --dmg
+```
 
-For installation directly from a source checkout after building:
+The release image is written to `build/Finderium-v.1.31.dmg`.
+
+<details>
+<summary><strong>Installation paths and command-line installation</strong></summary>
+
+From a source checkout after building:
 
 ```sh
 sudo ./scripts/install.sh
 ```
 
-The installed components are:
+The Finder components are installed at:
 
 - `/Library/Application Support/Finderium/Finderium.bundle`
 - `/Library/ScriptingAdditions/Finderium.osax`
 
-Finder.app on disk is left intact. The bundle is loaded into the running Finder process through the scripting addition.
+Finder.app on disk is left intact. The bundle is loaded into the running Finder process through the scripting addition. The command-line installer does not configure the startup prerequisites.
 
-## Settings, login and updates
+</details>
 
-Before opening its interface or starting the service, Finderium requires SIP to report fully disabled and the system `DisableLibraryValidation` preference to be true. Unknown states block startup. The blocking dialog links to Recovery instructions for SIP and offers an administrator-authorized action to disable Library Validation. A Library Validation preference modified since the current boot requires a restart before proceeding. This checks the system configuration; it is not a runtime probe of Finder’s code-signing enforcement.
+## Manual installation
 
-**General** contains service controls, launch at login, keyboard shortcuts, extension installation/removal, app language, updates, and developer/version information. **Tabs** contains tab and appearance settings. Launch at login uses macOS Login Items; when approval is required, Settings offers a button to open the corresponding System Settings pane.
+These steps are an alternative to Finderium’s startup setup actions. They change system-wide security settings; use them only if you accept the reduced protection. Administrator access is required.
 
-The app checks both installed Finder components against the copies bundled with the app, and checks the loaded component build when Finderium is already running. A different or incomplete installation triggers an update offer at launch. Extension updates still require administrator authorization and restart Finder.
+### 1. Disable SIP in Recovery
 
-Automatic app updates are opt-in. When enabled, Finderium checks on launch and every six hours; **Check now** performs the same check manually and installs a newer release immediately. The updater uses the latest public stable release from [prodject/Finderium](https://github.com/prodject/Finderium/releases). A missing repository or release is shown as “No published releases yet.” Network, rate-limit and download failures are reported in Settings.
+On Apple silicon, shut down the Mac, hold the power button until startup options appear, then choose **Options → Continue**. Open **Utilities → Terminal** and run:
 
-Release publishing requirements:
+```sh
+csrutil disable
+```
 
-- Set `FINDERIUM_VERSION` and increment `FINDERIUM_BUILD` in `version.env` before building. The build stamps the same identity into the app and both Finder components. `Package.swift` must match `FINDERIUM_MIN_MACOS` when changing the supported OS.
-- Publish a stable GitHub Release tagged `v1.30` or `1.30` (or, for example, `v1.31.0` for a later version). Drafts and prereleases are excluded.
-- Attach the generated `Finderium-v.1.30.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.30.dmg` and `Finderium-1.30.dmg`. The asset version must match the release tag and the app version.
-- GitHub's release asset metadata must include its `sha256:` digest. Finderium verifies the complete download against it, mounts the DMG read-only, checks the app identity, version, minimum OS and code-signature integrity, and copies out the app before detaching the image. Current builds use ad hoc signing; this is integrity verification, not Developer ID publisher authentication.
+Follow the prompts and restart into macOS. Check the result in Terminal:
 
-The updater waits for Finderium to stop its service and exit, replaces `/Applications/Finderium.app`, and relaunches it with the previous service state. macOS requests administrator authorization when the destination is not writable. A previous app copy is retained during replacement and restored if a replacement command fails. Update-helper output is saved to `~/Library/Logs/Finderium-update.log`. The new app offers to update the separately installed Finder extension.
+```sh
+csrutil status
+```
+
+Finderium requires the status to be **disabled**. See [Apple’s SIP instructions](https://developer.apple.com/documentation/security/disabling-and-enabling-system-integrity-protection).
+
+### 2. Disable Library Validation
+
+In the normal macOS Terminal:
+
+```sh
+sudo defaults write /Library/Preferences/com.apple.security.libraryvalidation.plist DisableLibraryValidation -bool true
+```
+
+This setting applies system-wide. Check it with:
+
+```sh
+defaults read /Library/Preferences/com.apple.security.libraryvalidation.plist DisableLibraryValidation
+```
+
+The expected value is `1`.
+
+### 3. Enable the arm64e boot argument
+
+First check the saved boot arguments:
+
+```sh
+nvram boot-args
+```
+
+If there are no existing arguments (the variable is absent or empty), run:
+
+```sh
+sudo nvram boot-args="-arm64e_preview_abi"
+```
+
+**If other arguments are already present, preserve them:** include their complete existing value before `-arm64e_preview_abi` in the command above. Writing `boot-args` replaces the whole value. If the read fails for any reason other than a missing variable, resolve that error before writing. If the required argument is already present, do not add it again.
+
+Restart the Mac after steps 2 and 3. Then verify the **active** arguments:
+
+```sh
+sysctl -n kern.bootargs
+```
+
+The output must include `-arm64e_preview_abi`. A value saved in NVRAM takes effect only after a restart. Background: [arm64e ABI setup](https://totalfinder.binaryage.com/apple-silicon#manually-enabling-arm64e-abi-support-in-macos-13-ventura-and-above) and [Library Validation](https://totalfinder.binaryage.com/sip).
+
+### 4. Install the Finder component
+
+Open `Finderium.app`, choose **Install/Update extension** in settings, authorize the installation, then choose **Start service**. The ready-built app contains everything needed; Xcode is required only for building from source.
+
+From a built source checkout, the equivalent installation command is:
+
+```sh
+sudo ./scripts/install.sh
+```
 
 ## Keyboard shortcuts
 
@@ -108,14 +196,28 @@ The updater waits for Finderium to stop its service and exit, replaces `/Applica
 | Command-U | Combine neighboring tabs into Dual Mode, or split the current pair |
 | Option-Tab | Switch the active pane in Dual Mode |
 | Command-X / Command-V | Mark selected files for a move / move them through Finder |
-| Escape | Clear the pending cut state |
 | Command-1 through Command-9 | Optional tab-number navigation; Command-9 selects the last tab |
 
-Tab-number shortcuts are opt-in because they replace Finder's standard view-mode shortcuts. Enhanced shortcuts are scoped to Finder folder windows and yield to text fields and dialogs.
+Enable tab-number navigation in settings to use ⌘1–9; it replaces Finder’s standard view-mode shortcuts.
 
-## Disable or uninstall
+Enhanced shortcuts are scoped to Finder folder windows and yield to text fields and dialogs.
 
-**Stop service** disables Finderium's features and restores the native layout while leaving the components installed. **Uninstall extension** removes them and restarts Finder.
+## Settings and updates
+
+<details>
+<summary><strong>Service controls, login, language, and updates</strong></summary>
+
+**General** contains service controls, launch at login, keyboard shortcuts, extension installation/removal, app language, updates, and developer/version information. **Tabs** contains tab and appearance settings. Launch at login uses macOS Login Items; when approval is required, Settings offers a button to open the corresponding System Settings pane.
+
+The app checks both installed Finder components against the copies bundled with the app, and checks the loaded component build when Finderium is already running. A different or incomplete installation triggers an update offer at launch. Extension updates still require administrator authorization and restart Finder.
+
+Automatic app updates are opt-in. When enabled, Finderium checks on launch and every six hours; **Check now** performs the same check manually and installs a newer release immediately. The updater uses the latest public stable release from [prodject/Finderium](https://github.com/prodject/Finderium/releases). A missing repository or release is shown as “No published releases yet.” Network, rate-limit and download failures are reported in Settings.
+
+</details>
+
+## Stop or uninstall
+
+**Stop service** restores the native layout while leaving the components installed. **Uninstall extension** removes the components and restarts Finder.
 
 From a source checkout:
 
@@ -123,7 +225,10 @@ From a source checkout:
 sudo ./scripts/uninstall.sh
 ```
 
-## Development and verification
+## Development
+
+<details>
+<summary><strong>Build checks, integration tests, and project layout</strong></summary>
 
 ```sh
 swift build
@@ -135,6 +240,7 @@ FINDERIUM_TEST_FROSTED_LAVENDER_ONLY=1 ./scripts/test-chrome.sh
 FINDERIUM_TEST_CHROMIUM_ONLY=1 ./scripts/test-chrome.sh
 FINDERIUM_TEST_STOCK_LAYOUT_ONLY=1 ./scripts/test-chrome.sh
 ./scripts/test-dual.sh
+./scripts/test-reopen.sh
 FINDERIUM_TEST_ALTERNATIVE=1 ./scripts/test-dual.sh
 ./scripts/test-cut-paste.sh
 ```
@@ -154,3 +260,19 @@ The integration tests use real AppKit windows in a separate test process and pre
 To edit the palette catalog, update `Resources/Finderium-palettes.json` and run `python3 scripts/generate-palettes.py`. The build also runs the generator automatically.
 
 When reporting a problem, include the macOS and Finder versions, Finderium version, selected appearance and tab shape, Liquid Glass/transparency settings, and whether Dual Mode was active. A screenshot and clear reproduction steps are especially useful for visual issues.
+
+</details>
+
+<details>
+<summary><strong>Publishing a release</strong></summary>
+
+Release publishing requirements:
+
+- Set `FINDERIUM_VERSION` and increment `FINDERIUM_BUILD` in `version.env` before building. The build stamps the same identity into the app and both Finder components. `Package.swift` must match `FINDERIUM_MIN_MACOS` when changing the supported OS.
+- Publish a stable GitHub Release tagged `v1.31` or `1.31` (or, for example, `v1.32.0` for a later version). Drafts and prereleases are excluded.
+- Attach the generated `Finderium-v.1.31.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.31.dmg` and `Finderium-1.31.dmg`. The asset version must match the release tag and the app version.
+- GitHub's release asset metadata must include its `sha256:` digest. Finderium verifies the complete download against it, mounts the DMG read-only, checks the app identity, version, minimum OS and code-signature integrity, and copies out the app before detaching the image. Current builds use ad hoc signing; this is integrity verification, not Developer ID publisher authentication.
+
+The updater waits for Finderium to stop its service and exit, replaces `/Applications/Finderium.app`, and relaunches it with the previous service state. macOS requests administrator authorization when the destination is not writable. A previous app copy is retained during replacement and restored if a replacement command fails. Update-helper output is saved to `~/Library/Logs/Finderium-update.log`. The new app offers to update the separately installed Finder extension.
+
+</details>

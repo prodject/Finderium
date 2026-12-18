@@ -580,7 +580,7 @@ static NSColor *FISelectedTabText(NSWindow *window) {
     NSInteger index = sender.tag;
     if (index < 0 || index >= (NSInteger)self.tabs.count) return;
     NSWindow *window = self.tabs[(NSUInteger)index].targetWindow;
-    dispatch_async(dispatch_get_main_queue(), ^{ [window performClose:nil]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ FIRememberClosedTab(window); [window performClose:nil]; });
 }
 
 - (void)newTab:(id)sender {

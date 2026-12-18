@@ -108,6 +108,10 @@ extern int FIHiddenTabBarCount;
 NSString *FIWindowLayoutReport(NSWindow *window);
 BOOL FIPerformMenuItemKey(NSString *key);
 BOOL FIOpenNewTab(NSWindow *window);
+void FIRememberClosedTab(NSWindow *window);
+#ifdef FINDERIUM_CHROME_TESTING
+void FISetReopenHandlerForTesting(void (^_Nullable handler)(NSURL *, void (^)(BOOL)));
+#endif
 NSString *FIShortcutKeyForEvent(NSEvent *event);
 NSEvent *_Nullable FIHandleKeyEvent(NSEvent *event, NSWindow *window);
 void FIClearCutIntent(void);

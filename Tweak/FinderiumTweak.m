@@ -1,4 +1,5 @@
 #import "FinderiumTweak.h"
+#import <objc/message.h>
 #import "FinderiumAlternativeDesign.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <objc/runtime.h>
@@ -90,12 +91,18 @@ static void FIScaleToolbarSlot(NSControl *control, NSInteger slot, CGFloat scale
     if (current == state.applied && NSEqualSizes(size, state.appliedSize)) return;
     NSImageSymbolConfiguration *configuration = [NSImageSymbolConfiguration
         configurationWithPointSize:MAX(1, size.height) weight:NSFontWeightRegular];
-    NSImage *symbol = [state.original imageWithSymbolConfiguration:configuration];
+    // AppKit's SwiftUI-backed toolbar picker measures a symbol differently
+    // when its point configuration is replaced. Preserve that configuration;
+    // scale the copied image within the native segment instead.
+    NSImage *symbol = [control isKindOfClass:NSSegmentedControl.class] ? nil :
+        [state.original imageWithSymbolConfiguration:configuration];
     NSImage *image = [(symbol ?: state.original) copy];
     image.size = size;
     state.applied = image;
     state.appliedSize = size;
     FISetToolbarSlotImage(control, slot, image);
+    [control invalidateIntrinsicContentSize];
+    [control.superview invalidateIntrinsicContentSize];
     control.needsDisplay = YES;
 }
 static void FIApplyToolbarIconSizing(NSView *root, CGFloat scale, CGFloat minimumGlyphSize) {
@@ -207,25 +214,22 @@ NSWindow *FIActiveFolderWindow(void) {
 
 #pragma mark - Elements
 
-static id FIAttribute(AXUIElementRef element, CFStringRef key) {
-    CFTypeRef value = NULL;
-    if (AXUIElementCopyAttributeValue(element, key, &value) != kAXErrorSuccess) return nil;
-    return (__bridge_transfer id)value;
-}
-
 static NSURL *FIFolderURL(NSWindow *window) {
-    AXUIElementRef app = AXUIElementCreateApplication(getpid());
-    if (!app) return nil;
-    id focusedWindow = FIAttribute(app, kAXFocusedWindowAttribute);
-    CFRelease(app);
-    if (!focusedWindow || CFGetTypeID((__bridge CFTypeRef)focusedWindow) != AXUIElementGetTypeID()) return nil;
-    id document = FIAttribute((__bridge AXUIElementRef)focusedWindow, kAXDocumentAttribute);
-    if ([document isKindOfClass:[NSURL class]]) return document;
-    if ([document isKindOfClass:[NSString class]]) {
-        NSURL *url = [NSURL URLWithString:document];
-        if (url) return url;
+    // Closing a background tab must record that tab, never the focused window.
+    // Modern Finder uses a non-file "FilesystemPlaceholder" representedURL.
+    // Its controller exposes the actual folder URL used for state restoration.
+    id controller=window.windowController;
+    SEL selector=NSSelectorFromString(@"restorableStateRepresentedURL");
+    if ([controller respondsToSelector:selector]) {
+        NSMethodSignature *signature=[controller methodSignatureForSelector:selector];
+        if (signature.numberOfArguments==2 && signature.methodReturnType[0]=='@') {
+            @try {
+                id url=((id (*)(id,SEL))objc_msgSend)(controller,selector);
+                if ([url isKindOfClass:NSURL.class] && [url isFileURL]) return url;
+            } @catch (__unused NSException *exception) {}
+        }
     }
-    return nil;
+    return window.representedURL.isFileURL ? window.representedURL : nil;
 }
 
 #pragma mark - Closed tabs
@@ -237,19 +241,59 @@ static NSMutableArray<NSURL *> *FIClosedURLs(void) {
     return urls;
 }
 
-static void FIRememberClosedURL(NSWindow *window) {
+void FIRememberClosedTab(NSWindow *window) {
+    if (!FIIsFolderWindow(window) || !FIFlag(@"tabsEnabled", YES)) return;
+    static char recordedKey;
+    if (objc_getAssociatedObject(window, &recordedKey)) return;
     NSURL *url = FIFolderURL(window);
     if (!url || !url.isFileURL) return;
+    objc_setAssociatedObject(window, &recordedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSMutableArray<NSURL *> *stack = FIClosedURLs();
     [stack addObject:url];
     while (stack.count > 20) [stack removeObjectAtIndex:0];
 }
 
-static BOOL FIReopenClosedTab(void) {
-    NSURL *url = FIClosedURLs().lastObject;
-    if (!url) return NO;
-    [FIClosedURLs() removeLastObject];
-    return [[NSWorkspace sharedWorkspace] openURL:url];
+static void FIGroupCreatedTab(NSWindow *host, NSSet<NSWindow *> *before, NSUInteger attempt);
+static BOOL FIReopeningTab;
+#ifdef FINDERIUM_CHROME_TESTING
+static void (^FIReopenHandler)(NSURL *, void (^)(BOOL));
+void FISetReopenHandlerForTesting(void (^handler)(NSURL *, void (^)(BOOL))) { FIReopenHandler=[handler copy]; }
+#endif
+static void FICreateFolderWindow(NSURL *url, void (^completion)(BOOL)) {
+#ifdef FINDERIUM_CHROME_TESTING
+    if (FIReopenHandler) { FIReopenHandler(url,completion); return; }
+#endif
+    // Run outside Finder's main thread/process to avoid synchronous self Apple
+    // events. Pass the path as argv so quotes and other shell syntax stay data.
+    NSTask *task=[NSTask new];
+    task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    task.arguments=@[@"-e", @"on run argv\n tell application \"Finder\"\n make new Finder window to (POSIX file (item 1 of argv))\n end tell\nend run", url.path];
+    task.standardOutput=NSFileHandle.fileHandleWithNullDevice;
+    task.standardError=NSFileHandle.fileHandleWithNullDevice;
+    task.terminationHandler=^(NSTask *finished) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(finished.terminationStatus==0); });
+    };
+    NSError *error=nil;
+    if (![task launchAndReturnError:&error]) {
+        task.terminationHandler=nil;
+        NSLog(@"[Finderium] Cannot reopen tab: %@",error.localizedDescription);
+        completion(NO);
+    }
+}
+static void FIReopenClosedTab(NSWindow *host) {
+    if (FIReopeningTab) return;
+    NSURL *url=FIClosedURLs().lastObject;
+    if (!url) return;
+    FIReopeningTab=YES;
+    NSSet *before=[NSSet setWithArray:NSApp.windows];
+    FICreateFolderWindow(url, ^(BOOL success) {
+        FIReopeningTab=NO;
+        if (!success) { NSLog(@"[Finderium] Reopening folder failed; history retained"); return; }
+        // Other tabs may close while Finder creates the window asynchronously.
+        NSUInteger index=[FIClosedURLs() indexOfObjectIdenticalTo:url];
+        if (index!=NSNotFound) [FIClosedURLs() removeObjectAtIndex:index];
+        FIGroupCreatedTab(host,before,0);
+    });
 }
 
 #pragma mark - Tabs
@@ -1504,6 +1548,10 @@ static void FIGroupCreatedTab(NSWindow *host, NSSet<NSWindow *> *before, NSUInte
         // a separate unified window even when its New Tab command was invoked.
         FIAttachTabStrip(tab);
         NSWindowTabGroup *group = host.tabGroup;
+        if (!group) {
+            [host addTabbedWindow:tab ordered:NSWindowAbove];
+            group=host.tabGroup;
+        }
         if (![group.windows containsObject:tab]) {
             NSUInteger index = [group.windows indexOfObjectIdenticalTo:host];
             if (index == NSNotFound) return;
@@ -1934,7 +1982,8 @@ NSEvent *FIHandleKeyEvent(NSEvent *event, NSWindow *window) {
         case FIActionSelectTab:
             return FISelectTab(window, index) ? nil : event;
         case FIActionReopen:
-            return FIReopenClosedTab() ? nil : event;
+            FIReopenClosedTab(window);
+            return nil;
         case FIActionCut:
             return FICutSelection(window) ? nil : event;
         case FIActionCopy:
@@ -2032,7 +2081,7 @@ static void FIInstall(void) {
                     usingBlock:^(NSNotification *note) {
         NSWindow *window = note.object;
         if (!FIIsFolderWindow(window)) return;
-        FIRememberClosedURL(window);
+        FIRememberClosedTab(window);
         [FinderiumDualMode restoreForClosingWindow:window];
     }];
     [center addObserverForName:NSApplicationWillTerminateNotification

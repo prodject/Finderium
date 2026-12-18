@@ -823,6 +823,9 @@ static void TestToolbarIconSizing(void) {
     [root addSubview:segments];
     FIApplyToolbarIconScale(root,1.25);
     Check([segments imageForSegment:0].size.width > 16, @"Segmented toolbar images did not grow");
+    NSImageSymbolConfiguration *preserved=[segments imageForSegment:0].symbolConfiguration;
+    Check(preserved==original.symbolConfiguration || [preserved isEqual:original.symbolConfiguration],
+        @"Segment sizing changed native symbol metrics and can clip the SwiftUI toolbar picker");
     Check(segments.selectedSegment == 1 && [segments widthForSegment:0] == 40, @"Sizing changed view mode or segment geometry");
     [segments setWidth:20 forSegment:0];
     FIApplyToolbarIconScale(root,1.25);
