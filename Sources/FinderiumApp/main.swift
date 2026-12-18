@@ -190,7 +190,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         exiting = true
         refreshStatus()
         DispatchQueue.main.async { [weak self] in
-            self?.service.stop { NSApp.reply(toApplicationShouldTerminate: true) }
+            self?.service.stop(preserveStartupState: true) { NSApp.reply(toApplicationShouldTerminate: true) }
         }
         // Stop failure leaves the app open and allows a later retry.
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in

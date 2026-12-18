@@ -45,6 +45,9 @@ final class ServiceController {
     }
 
     func begin() {
+        // The extension is stopped during app/system termination. Restore the
+        // user's last Start/Stop choice independently of that temporary stop.
+        FinderiumDefaults.set(FinderiumDefaults.shouldResumeService(), for: FinderiumDefaults.service)
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.refresh()
         }
@@ -70,6 +73,7 @@ final class ServiceController {
             state = .unavailable("Установите расширение Finder в настройках")
             return
         }
+        FinderiumDefaults.set(true, for: FinderiumDefaults.serviceResumeOnLaunch)
         FinderiumDefaults.set(true, for: FinderiumDefaults.service)
         state = .starting
         deadline = Date().addingTimeInterval(5)
@@ -96,8 +100,9 @@ final class ServiceController {
         start()
     }
 
-    func stop(completion: (() -> Void)? = nil) {
+    func stop(preserveStartupState: Bool = false, completion: (() -> Void)? = nil) {
         exitCompletion = completion
+        FinderiumDefaults.set(preserveStartupState ? requested : false, for: FinderiumDefaults.serviceResumeOnLaunch)
         FinderiumDefaults.set(false, for: FinderiumDefaults.service)
         state = .stopping
         deadline = Date().addingTimeInterval(5)

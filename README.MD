@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="icon/icon.png" width="104" alt="Finderium app icon">
-  <h1>Finderium</h1>
-  <p><strong>A familiar Finder. More room to work.</strong></p>
-  <p>Tabs, two folders side by side, and a look of your own — inside macOS Finder.</p>
-  <p><strong>macOS 27.2.1+</strong> · <strong>Apple silicon</strong> · <strong>English / Русский</strong></p>
-  <p><a href="#dual-mode">Dual Mode</a> · <a href="#themes">Themes</a> · <a href="#getting-started">Getting started</a> · <a href="#keyboard-shortcuts">Shortcuts</a></p>
-  <p><a href="README-RU.MD">Описание на русском</a></p>
+  <p align="center"><img src="icon/icon.png" width="104" alt="Finderium app icon"></p>
+  <h1 align="center">Finderium</h1>
+  <p align="center"><strong>A familiar Finder. More room to work.</strong></p>
+  <p align="center">Tabs, two folders side by side, and a look of your own — inside macOS Finder.</p>
+  <p align="center"><strong>macOS 27.2.1+</strong> · <strong>Apple silicon</strong> · <strong>English / Русский</strong></p>
+  <p align="center"><a href="#dual-mode">Dual Mode</a> · <a href="#themes">Themes</a> · <a href="#getting-started">Getting started</a> · <a href="#keyboard-shortcuts">Shortcuts</a></p>
+  <p align="center"><a href="README-RU.MD">Описание на русском</a></p>
 </div>
 
 ![Finderium themes, from dark blue to lavender and glass](Illustration/Themes.png)
@@ -13,7 +13,7 @@
 Finderium extends the real Finder window. Your folders, selections, navigation, and file operations stay in Finder; a menu bar app brings the settings and service controls together.
 
 > [!IMPORTANT]
-> **Experimental · Version 1.31.** Finderium uses private Finder integration and requires changes to macOS security settings: SIP disabled, Library Validation disabled, and the `-arm64e_preview_abi` boot argument. Builds are locally signed and not notarized. Compatibility should be checked after macOS updates.
+> **Experimental · Version 1.32.** Finderium uses private Finder integration and requires changes to macOS security settings: SIP disabled, Library Validation disabled, and the `-arm64e_preview_abi` boot argument. Builds are locally signed and not notarized. Compatibility should be checked after macOS updates.
 
 ## At a glance
 
@@ -95,7 +95,7 @@ The app is created at `build/Finderium.app`. To also create a disk image:
 ./scripts/build-app.sh --dmg
 ```
 
-The release image is written to `build/Finderium-v.1.31.dmg`.
+The release image is written to `build/Finderium-v.1.32.dmg`.
 
 <details>
 <summary><strong>Installation paths and command-line installation</strong></summary>
@@ -209,6 +209,8 @@ Enhanced shortcuts are scoped to Finder folder windows and yield to text fields 
 
 **General** contains service controls, launch at login, keyboard shortcuts, extension installation/removal, app language, updates, and developer/version information. **Tabs** contains tab and appearance settings. Launch at login uses macOS Login Items; when approval is required, Settings offers a button to open the corresponding System Settings pane.
 
+Finderium remembers your last **Start service / Stop service** choice. Quitting the app, logging out, restarting macOS, and app updates stop the extension temporarily without changing that choice. With launch at login enabled, a previously running service starts again automatically; a manually stopped service stays stopped.
+
 The app checks both installed Finder components against the copies bundled with the app, and checks the loaded component build when Finderium is already running. A different or incomplete installation triggers an update offer at launch. Extension updates still require administrator authorization and restart Finder.
 
 Automatic app updates are opt-in. When enabled, Finderium checks on launch and every six hours; **Check now** performs the same check manually and installs a newer release immediately. The updater uses the latest public stable release from [prodject/Finderium](https://github.com/prodject/Finderium/releases). A missing repository or release is shown as “No published releases yet.” Network, rate-limit and download failures are reported in Settings.
@@ -241,6 +243,7 @@ FINDERIUM_TEST_CHROMIUM_ONLY=1 ./scripts/test-chrome.sh
 FINDERIUM_TEST_STOCK_LAYOUT_ONLY=1 ./scripts/test-chrome.sh
 ./scripts/test-dual.sh
 ./scripts/test-reopen.sh
+./scripts/test-service.sh
 FINDERIUM_TEST_ALTERNATIVE=1 ./scripts/test-dual.sh
 ./scripts/test-cut-paste.sh
 ```
@@ -269,8 +272,8 @@ When reporting a problem, include the macOS and Finder versions, Finderium versi
 Release publishing requirements:
 
 - Set `FINDERIUM_VERSION` and increment `FINDERIUM_BUILD` in `version.env` before building. The build stamps the same identity into the app and both Finder components. `Package.swift` must match `FINDERIUM_MIN_MACOS` when changing the supported OS.
-- Publish a stable GitHub Release tagged `v1.31` or `1.31` (or, for example, `v1.32.0` for a later version). Drafts and prereleases are excluded.
-- Attach the generated `Finderium-v.1.31.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.31.dmg` and `Finderium-1.31.dmg`. The asset version must match the release tag and the app version.
+- Publish a stable GitHub Release tagged `v1.32` or `1.32` (or, for example, `v1.33.0` for a later version). Drafts and prereleases are excluded.
+- Attach the generated `Finderium-v.1.32.dmg`, with `Finderium.app` at its root. The updater also accepts `Finderium-v1.32.dmg` and `Finderium-1.32.dmg`. The asset version must match the release tag and the app version.
 - GitHub's release asset metadata must include its `sha256:` digest. Finderium verifies the complete download against it, mounts the DMG read-only, checks the app identity, version, minimum OS and code-signature integrity, and copies out the app before detaching the image. Current builds use ad hoc signing; this is integrity verification, not Developer ID publisher authentication.
 
 The updater waits for Finderium to stop its service and exit, replaces `/Applications/Finderium.app`, and relaunches it with the previous service state. macOS requests administrator authorization when the destination is not writable. A previous app copy is retained during replacement and restored if a replacement command fails. Update-helper output is saved to `~/Library/Logs/Finderium-update.log`. The new app offers to update the separately installed Finder extension.

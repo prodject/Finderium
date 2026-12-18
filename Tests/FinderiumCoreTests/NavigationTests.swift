@@ -1,4 +1,5 @@
 import FinderiumCore
+import Foundation
 
 @main
 struct NavigationTests {
@@ -12,7 +13,24 @@ struct NavigationTests {
         testPathFormats()
         testTerminalEscaping()
         testUNC()
-        print("9 scenarios passed")
+        testServiceLaunchPreference()
+        print("10 scenarios passed")
+    }
+    static func testServiceLaunchPreference() {
+        let suite = "com.finderium.tests.service.\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        precondition(FinderiumDefaults.shouldResumeService(in: store))
+        store.set(false, forKey: FinderiumDefaults.service)
+        precondition(!FinderiumDefaults.shouldResumeService(in: store))
+        store.set(true, forKey: FinderiumDefaults.service)
+        precondition(FinderiumDefaults.shouldResumeService(in: store))
+        store.set(true, forKey: FinderiumDefaults.serviceResumeOnLaunch)
+        store.set(false, forKey: FinderiumDefaults.service)
+        precondition(FinderiumDefaults.shouldResumeService(in: store))
+        store.set(false, forKey: FinderiumDefaults.serviceResumeOnLaunch)
+        store.set(true, forKey: FinderiumDefaults.service)
+        precondition(!FinderiumDefaults.shouldResumeService(in: store))
     }
     static func testAdjacentAndWrap() {
         precondition(adjacentTab(selected: [true,false,false], direction: .previous) == 2)

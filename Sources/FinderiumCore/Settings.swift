@@ -113,6 +113,13 @@ public enum FinderiumDefaults {
     public static let suite = "com.finderium.shared"
 
     public static let service = "serviceEnabled"
+    public static let serviceResumeOnLaunch = "serviceResumeOnLaunch"
+    /// Older installations only stored the extension's live enable flag.
+    public static func shouldResumeService(in store: UserDefaults? = nil) -> Bool {
+        let store = store ?? defaults()
+        if let saved = store.object(forKey: serviceResumeOnLaunch) as? Bool { return saved }
+        return store.object(forKey: service) as? Bool ?? true
+    }
     public static let tabs = "tabsEnabled"
     public static let dualMode = "dualModeEnabled"
     public static let cutPaste = "cutPasteEnabled"
