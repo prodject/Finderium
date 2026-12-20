@@ -76,6 +76,7 @@ NSWindow *_Nullable FIActiveFolderWindow(void);
 @interface FinderiumTabStrip : NSView
 - (instancetype)initWithHostWindow:(NSWindow *)window;
 - (void)refresh;
+- (void)invalidateContent;
 - (BOOL)moveTabWindow:(NSWindow *)window toIndex:(NSUInteger)index;
 @property (nonatomic, readonly) BOOL reordering;
 @property (nonatomic, weak) NSWindow *hostWindow;

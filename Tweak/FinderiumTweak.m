@@ -2052,6 +2052,7 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 @end
 
 static void FIWriteServiceStatus(void) {
+    static NSString *lastStatus;
     NSWindow *window = FIActiveFolderWindow();
     NSString *status = [NSString stringWithFormat:@"pid=%d version=%s build=%s service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
         getpid(), FINDERIUM_RELEASE_VERSION, FINDERIUM_RELEASE_BUILD, FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(),
@@ -2059,7 +2060,10 @@ static void FIWriteServiceStatus(void) {
         window ? [FinderiumDualMode isDualForWindow:window] : NO,
         window ? FIWindowLayoutReport(window) : @"no folder window",
         window ? [FinderiumDualMode layoutReportForWindow:window] : @"single"];
-    [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    // Acknowledgements depend on the contents and process launch date, not a
+    // continuously changing mtime. Do not create/rename a file every second.
+    if ([lastStatus isEqualToString:status] && [NSFileManager.defaultManager fileExistsAtPath:FIStatusPath]) return;
+    if ([status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL]) lastStatus = status;
 }
 
 void FIApplyPreferences(void) {
@@ -2087,6 +2091,18 @@ static void FIInstall(void) {
     }];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    // Scrolling can expose new file rows without changing the folder URL.
+    // Coalesce these events through the tab poller rather than rebuilding the
+    // window on every scroll event. Ignore the tab strip's own scroll view.
+    [center addObserverForName:NSViewBoundsDidChangeNotification object:nil
+        queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+            if (![note.object isKindOfClass:NSClipView.class]) return;
+            NSView *view = note.object;
+            NSWindow *window = view.window;
+            if (!window.isVisible || !FIFlag(@"tabsEnabled",YES)) return;
+            NSView *root = [FinderiumDualMode browserRootForWindow:window];
+            if ([view isDescendantOf:root]) [FIWindowTabStrip(window) invalidateContent];
+        }];
     [center addObserverForName:NSTableViewSelectionDidChangeNotification object:nil
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
             if ([note.object isKindOfClass:NSView.class]) FIAttachTabStrip(((NSView *)note.object).window);
@@ -2131,6 +2147,7 @@ static void FIInstall(void) {
     NSTimer *heartbeat = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
         FIWriteServiceStatus();
     }];
+    heartbeat.tolerance = 0.2;
     [[NSRunLoop mainRunLoop] addTimer:heartbeat forMode:NSRunLoopCommonModes];
 }
 

@@ -416,6 +416,14 @@ int main(void) {
             FIAttachTabStrip(host); Geometry(host,left.view,right.view);
             Check(!FIOpenNewTab(host) && host.toolbar!=nil,@"Failed new-tab command left the shared toolbar attached");
             Check([[FinderiumDualMode pairedTabTitlesForWindow:host] isEqualToArray:@[@"A",@"B"]], @"Paired tab loses one folder title");
+            NSView *renamed = FindJoinedTab(host.contentView.superview);
+            second.title = @"Renamed right folder";
+            NSTimer *poller = [FIWindowTabStrip(host) valueForKey:@"timer"];
+            [poller fire];
+            Check([[[renamed valueForKey:@"secondLabel"] stringValue] isEqualToString:second.title],
+                @"Polling missed navigation in the hidden right source window");
+            second.title = @"B";
+            [poller fire];
             FIAttachTabStrip(host);
             NSView *joinedTab = FindJoinedTab(host.contentView.superview);
             Check(joinedTab != nil, @"Joined tab is missing its second folder label");

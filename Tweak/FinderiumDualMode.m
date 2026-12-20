@@ -193,7 +193,10 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
 + (NSArray<NSString *> *)pairedTabTitlesForWindow:(NSWindow *)window {
     FinderiumDualPair *pair = [FIPairs() objectForKey:window];
     if (!pair) return @[];
-    return @[pair.left.title ?: @"Finder", pair.right.title ?: @"Finder"];
+    // Read the source windows, not the last rendered pane titles: the tab
+    // poller must detect navigation in the borrowed (hidden) right window.
+    return @[pair.left.source.title.length ? pair.left.source.title : @"Finder",
+             pair.right.source.title.length ? pair.right.source.title : @"Finder"];
 }
 + (BOOL)isBorrowedWindow:(NSWindow *)window {
     FinderiumDualPair *pair = FIPairForSource(window);

@@ -1,6 +1,16 @@
 #import "FinderiumTweak.h"
 #import "FinderiumAlternativeDesign.h"
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+
+static __weak FinderiumTabStrip *FIIdleProbe;
+static NSUInteger FIIdleRefreshCount;
+@implementation FinderiumTabStrip (IdlePollingTest)
+- (void)fi_countedRefresh {
+    if (self == FIIdleProbe) FIIdleRefreshCount++;
+    [self fi_countedRefresh];
+}
+@end
 
 static void Settle(void);
 static void AddSidebar(NSWindow *window);
@@ -171,6 +181,74 @@ static NSPoint ToolbarBackgroundPoint(NSWindow *window, CGFloat x) {
 }
 static FinderiumTabStrip *Strip(NSWindow *window) {
     return FIWindowTabStrip(window);
+}
+
+static void TestIdlePolling(NSWindow *host) {
+    FinderiumTabStrip *strip = Strip(host);
+    NSTimer *timer = [strip valueForKey:@"timer"];
+    Check(timer.isValid, @"Tab change fallback timer missing");
+    [timer fire]; Settle(); [timer fire];
+    Method refresh = class_getInstanceMethod(FinderiumTabStrip.class, @selector(refresh));
+    Method probe = class_getInstanceMethod(FinderiumTabStrip.class, @selector(fi_countedRefresh));
+    FIIdleProbe = strip;
+    FIIdleRefreshCount = 0;
+    NSString *title = host.title;
+    NSURL *url = host.representedURL;
+    method_exchangeImplementations(refresh, probe);
+    @try {
+        for (NSUInteger i = 0; i < 10; i++) [timer fire];
+        Check(FIIdleRefreshCount == 0, @"Idle polling still rebuilds window chrome");
+        for (NSUInteger i = 0; i < 10; i++) [strip invalidateContent];
+        [timer fire];
+        Check(FIIdleRefreshCount == 1, @"Content changes were not coalesced into one refresh");
+        [timer fire];
+        Check(FIIdleRefreshCount == 1, @"Content invalidation kept refreshing an unchanged window");
+        FIIdleRefreshCount = 0;
+        host.title = @"Idle polling renamed folder";
+        [timer fire];
+        Check(FIIdleRefreshCount == 1, @"Polling missed a folder title change");
+        NSView *tab = [[strip valueForKey:@"tabs"] firstObject];
+        Check([[[tab valueForKey:@"label"] stringValue] isEqualToString:host.title], @"Renamed tab label is stale");
+        [timer fire];
+        Check(FIIdleRefreshCount == 1, @"Unchanged title triggered another refresh");
+        host.representedURL = [NSURL fileURLWithPath:@"/Applications"];
+        [timer fire];
+        Check(FIIdleRefreshCount == 2, @"Polling missed folder navigation");
+        [host orderOut:nil];
+        host.title = @"Hidden folder";
+        [timer fire];
+        Check(FIIdleRefreshCount == 2, @"Hidden window still rebuilds chrome");
+        [host orderFront:nil];
+        [timer fire];
+        Check(FIIdleRefreshCount == 3, @"Showing a hidden window did not refresh it");
+    } @finally {
+        method_exchangeImplementations(refresh, probe);
+        FIIdleProbe = nil;
+        host.title = title;
+        host.representedURL = url;
+        [host orderFront:nil];
+        FIAttachTabStrip(host);
+        Settle();
+    }
+}
+
+static void TestIdlePollingFixture(void) {
+    NSWindow *host = [[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(100,100,1000,400)
+        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
+            NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
+    host.releasedWhenClosed = NO;
+    host.tabbingMode = NSWindowTabbingModeDisallowed;
+    host.title = @"Idle polling fixture";
+    AddSidebar(host);
+    [host makeKeyAndOrderFront:nil];
+    FIAttachTabStrip(host); Settle();
+    @try { TestIdlePolling(host); }
+    @finally {
+        SetFlag(@"tabsEnabled",NO);
+        FIAttachTabStrip(host);
+        SetFlag(@"tabsEnabled",YES);
+        [host close];
+    }
 }
 // Finder can expose a newly created/orphaned row before it has a color.
 @interface FITestTransientRow : NSTableRowView
@@ -912,7 +990,8 @@ int main(int argc, const char *argv[]) {
             @try { TestToolbarIconSizing(); return 0; }
             @catch (NSException *exception) { NSLog(@"Toolbar icon test failed: %@",exception.reason); return 1; }
         }
-        NSString *output = argc > 1 ? @(argv[1]) : NSTemporaryDirectory();
+        BOOL idleOnly = argc > 1 && [@(argv[1]) isEqualToString:@"--idle-only"];
+        NSString *output = argc > 1 && !idleOnly ? @(argv[1]) : NSTemporaryDirectory();
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NSToolbar Configuration FinderiumRegression.SharedBrowser"];
         SetFlag(@"toolbarTintEnabled",NO);
@@ -930,6 +1009,18 @@ int main(int argc, const char *argv[]) {
         NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
         FITestToolbar *delegate = [FITestToolbar new];
         @try {
+            TestIdlePollingFixture();
+            if (idleOnly) {
+                FIApplyPreferences();
+                NSDictionary *before = [NSFileManager.defaultManager attributesOfItemAtPath:FIStatusPath error:NULL];
+                FIApplyPreferences();
+                NSDictionary *after = [NSFileManager.defaultManager attributesOfItemAtPath:FIStatusPath error:NULL];
+                Check(before && [before[NSFileSystemFileNumber] isEqual:after[NSFileSystemFileNumber]] &&
+                    [before[NSFileModificationDate] isEqual:after[NSFileModificationDate]],
+                    @"Unchanged service status was rewritten");
+                NSLog(@"PASS: idle polls skip chrome refresh, navigation/title/show refresh, hidden windows skip work, unchanged status skips disk writes");
+                return 0;
+            }
             for (NSString *title in @[@"Projects", @"Downloads", @"Work", @"Images"]) {
                 NSWindow *window = [[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(100, 100, 1000, 400)
                     styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |

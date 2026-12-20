@@ -68,9 +68,12 @@ static NSImage *FISymbol(NSString *name, CGFloat size) {
 @property (nonatomic, strong) FinderiumTabBackdrop *backdrop;
 @property (nonatomic, strong) NSButton *plusButton;
 @property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, copy) NSArray *pollState;
+@property (nonatomic) BOOL contentNeedsRefresh;
 @property (nonatomic, weak) NSWindow *previousSelection;
 @property (nonatomic, readwrite) BOOL reordering;
 @property (nonatomic) BOOL animateReorder;
+- (NSArray *)windowState;
 @end
 
 
@@ -442,8 +445,18 @@ static NSColor *FISelectedTabText(NSWindow *window) {
         FinderiumTabStrip *strip = weakSelf;
         NSWindow *host = strip.hostWindow;
         if (!strip || !host) { [timer invalidate]; return; }
-        if (host.isVisible || !FIFlag(@"tabsEnabled", YES)) FIAttachTabStrip(host);
+        // Finder has no public notification for every native tab/navigation
+        // change. Poll cheap window metadata, not the entire AppKit view tree.
+        if (!host.isVisible || host.isMiniaturized || !FIFlag(@"tabsEnabled", YES)) {
+            strip.pollState = nil;
+            return;
+        }
+        NSArray *state = [strip windowState];
+        if (!strip.contentNeedsRefresh && [strip.pollState isEqual:state]) return;
+        FIAttachTabStrip(host);
+        strip.pollState = [strip windowState];
     }];
+    _timer.tolerance = 0.1;
     [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
     return self;
 }
@@ -455,6 +468,25 @@ static NSColor *FISelectedTabText(NSWindow *window) {
     if (!host) return @[];
     NSArray<NSWindow *> *windows = host.tabGroup.windows;
     return [windows containsObject:host] ? windows : @[host];
+}
+
+- (NSArray *)windowState {
+    NSWindow *host = self.hostWindow;
+    if (!host) return @[];
+    NSMutableArray *state = [NSMutableArray arrayWithArray:@[
+        NSStringFromRect(host.frame), NSStringFromRect(host.contentLayoutRect),
+        NSStringFromRect(host.contentView.bounds), @(host.toolbarStyle),
+        @(host.titleVisibility), @(host.styleMask), @(host.toolbar.isVisible),
+        @(host.backingScaleFactor), host.effectiveAppearance.name ?: @"",
+        host.toolbar.itemIdentifiers ?: @[],
+        @((host.tabGroup.selectedWindow ?: host).windowNumber)
+    ]];
+    for (NSWindow *window in [self tabWindows]) {
+        [state addObject:@[@(window.windowNumber), window.title ?: @"",
+            window.representedURL.absoluteString ?: @"",
+            [FinderiumDualMode pairedTabTitlesForWindow:window]]];
+    }
+    return state;
 }
 
 - (void)refresh {
@@ -516,8 +548,12 @@ static NSColor *FISelectedTabText(NSWindow *window) {
     if (active) [self.tabContainer addSubview:active positioned:NSWindowAbove relativeTo:nil];
     [self layoutTabs];
     if (selectionChanged && active) [self.tabContainer scrollRectToVisible:active.frame];
-    [self writeStatus];
+    [FinderiumDualMode refreshAll];
+    self.contentNeedsRefresh = NO;
+    self.pollState = [self windowState];
 }
+
+- (void)invalidateContent { self.contentNeedsRefresh = YES; }
 
 - (void)layoutTabs {
     CGFloat height = NSHeight(self.bounds);
@@ -587,12 +623,4 @@ static NSColor *FISelectedTabText(NSWindow *window) {
     FIOpenNewTab(self.hostWindow);
 }
 
-- (void)writeStatus {
-    NSWindow *host = self.hostWindow;
-    [FinderiumDualMode refreshAll];
-    NSString *status = [NSString stringWithFormat:@"pid=%d version=%s build=%s service=%d cut=%lu tabs=%lu dual=%d\nlayout: %@\ndualLayout: %@\n",
-        getpid(), FINDERIUM_RELEASE_VERSION, FINDERIUM_RELEASE_BUILD, FIFlag(@"serviceEnabled", YES), (unsigned long)FICutItemCount(), (unsigned long)self.tabs.count, [FinderiumDualMode isDualForWindow:host], FIWindowLayoutReport(host),
-        [FinderiumDualMode layoutReportForWindow:host]];
-    [status writeToFile:FIStatusPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-}
 @end
