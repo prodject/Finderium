@@ -31,6 +31,9 @@ final class ServiceController {
     private var deadline: Date?
     private var activationPending = false
     private var exitCompletion: (() -> Void)?
+    private var exitFailure: ((String) -> Void)?
+    private let now: () -> Date
+    init(now: @escaping () -> Date = Date.init) { self.now = now }
 
     var requested: Bool { FinderiumDefaults.flag(FinderiumDefaults.service) }
     var isBusy: Bool { state == .starting || state == .stopping }
@@ -76,7 +79,7 @@ final class ServiceController {
         FinderiumDefaults.set(true, for: FinderiumDefaults.serviceResumeOnLaunch)
         FinderiumDefaults.set(true, for: FinderiumDefaults.service)
         state = .starting
-        deadline = Date().addingTimeInterval(5)
+        deadline = now().addingTimeInterval(5)
         if Installer.injectionPid != nil {
             refresh()
             return
@@ -100,12 +103,13 @@ final class ServiceController {
         start()
     }
 
-    func stop(preserveStartupState: Bool = false, completion: (() -> Void)? = nil) {
+    func stop(preserveStartupState: Bool = false, failure: ((String) -> Void)? = nil, completion: (() -> Void)? = nil) {
         exitCompletion = completion
+        exitFailure = failure
         FinderiumDefaults.set(preserveStartupState ? requested : false, for: FinderiumDefaults.serviceResumeOnLaunch)
         FinderiumDefaults.set(false, for: FinderiumDefaults.service)
         state = .stopping
-        deadline = Date().addingTimeInterval(5)
+        deadline = now().addingTimeInterval(5)
         refresh()
     }
 
@@ -118,6 +122,7 @@ final class ServiceController {
                 deadline = nil
                 let completion = exitCompletion
                 exitCompletion = nil
+                exitFailure = nil
                 completion?()
                 return
             }
@@ -128,14 +133,18 @@ final class ServiceController {
         } else if state == .running {
             state = .unavailable("Finder перезапущен — ожидается запуск расширения")
         }
-        if let deadline, Date() > deadline {
+        if let deadline, now() > deadline {
             self.deadline = nil
             state = .unavailable(Installer.injectionPid != nil && Installer.serviceAcknowledged == nil
                 ? "Обновите расширение Finder для управления сервисом"
                 : "Finder не подтвердил изменение состояния сервиса")
             // Exit stays pending until Finder acknowledges stop or the user
             // explicitly cancels it. Never silently leave an active extension.
-            if exitCompletion != nil {
+            if let failure = exitFailure {
+                exitFailure = nil
+                exitCompletion = nil
+                failure(statusText)
+            } else if exitCompletion != nil {
                 let alert = NSAlert()
                 alert.messageText = L("Не удалось подтвердить остановку Finderium")
                 alert.informativeText = L("Проверьте установленную версию расширения. Приложение останется открытым.")

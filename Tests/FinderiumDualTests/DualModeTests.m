@@ -210,6 +210,18 @@ static void TestPairAddresses(NSWindow *host, NSWindow *second, FITestBrowserCon
     Check(NSMaxY(browser)<=NSMinY(address)+1,@"Address bar overlaps native file content");
     NSTextField *leftField = [a valueForKey:@"field"], *rightField = [b valueForKey:@"field"];
     Check([leftField.stringValue isEqual:oldLeft.path] && [rightField.stringValue isEqual:oldRight.path],@"Dual addresses display the same folder");
+    for (FinderiumAddressBar *bar in @[a,b]) {
+        NSTextField *field = [bar valueForKey:@"field"];
+        NSButton *button = [bar valueForKey:@"pathButton"];
+        Check(NSWidth(field.frame)>80 && NSMaxX(field.frame)<NSMinX(button.frame),@"Deferred glass layout overlaps address controls");
+        NSView *root = host.contentView.superview;
+        for (NSView *control in @[field,button]) {
+            NSPoint point = [control convertPoint:NSMakePoint(NSMidX(control.bounds),NSMidY(control.bounds)) toView:root.superview];
+            NSView *hit = [root hitTest:point];
+            Check(hit==control || [hit isDescendantOf:control],@"Dual address input/copy is blocked by the hit hierarchy");
+        }
+    }
+    NSRect savedFrame = host.frame;
     __block NSWindow *target = nil;
     FISetAddressNavigationHandlerForTesting(^(NSWindow *source, NSURL *url, void (^done)(BOOL)) {
         target = source;
@@ -219,6 +231,26 @@ static void TestPairAddresses(NSWindow *host, NSWindow *second, FITestBrowserCon
         done(YES);
     });
     @try {
+        left.folderURL = [NSURL fileURLWithPath:[@"/tmp/" stringByAppendingString:[@"long-folder-name/" stringByPaddingToLength:1400 withString:@"long-folder-name/" startingAtIndex:0]]];
+        FIAttachTabStrip(host); Settle();
+        for (NSNumber *width in @[@1200,@960,@1600]) {
+            NSRect frame = host.frame; frame.size.width = width.doubleValue;
+            [host setFrame:frame display:YES]; Settle();
+            [split setPosition:NSWidth(split.bounds)/2 ofDividerAtIndex:0];
+            [host.contentView.superview layoutSubtreeIfNeeded];
+            // Simulate Finder trying to reuse its old full-window browser frame.
+            left.view.frame = NSMakeRect(-80,0,NSWidth(host.frame)*2,NSHeight(left.view.bounds));
+            [host.contentView.superview layoutSubtreeIfNeeded];
+            NSView *body = left.view.superview;
+            Check(fabs(NSMinX(left.view.frame))<1 && fabs(NSWidth(left.view.frame)-NSWidth(body.bounds))<1,@"Native left browser escaped its pane");
+            NSView *sidebar = left.sidebarSplitViewController.splitViewItems.firstObject.viewController.view;
+            NSRect side = [sidebar convertRect:sidebar.bounds toView:body];
+            Check(NSMinX(side)>=-1 && NSMaxX(side)<=NSWidth(body.bounds)+1,@"Left sidebar escaped its pane");
+            Check(NSMinX(split.arrangedSubviews.firstObject.frame)>=-1 && NSMaxX(split.arrangedSubviews.firstObject.frame)<=NSMinX(split.arrangedSubviews.lastObject.frame)+1,@"Long address pushed the left pane beyond the divider");
+        }
+        [host setFrame:savedFrame display:YES];
+        left.folderURL = oldLeft;
+        FIAttachTabStrip(host); Settle();
         rightField.stringValue = @"/tmp/Right folder's $data";
         [rightField sendAction:rightField.action to:rightField.target];
         Check(target==second && [right.folderURL.path isEqual:@"/tmp/Right folder's $data"] && [left.folderURL isEqual:oldLeft],@"Right navigation changed the left folder");
@@ -239,6 +271,7 @@ static void TestPairAddresses(NSWindow *host, NSWindow *second, FITestBrowserCon
         FISetAddressNavigationHandlerForTesting(nil);
         [FinderiumDualMode activatePaneForSourceWindow:host];
         left.folderURL = oldLeft; right.folderURL = oldRight;
+        [host setFrame:savedFrame display:YES];
         CFPreferencesSetAppValue(CFSTR("addressBarEnabled"),kCFBooleanFalse,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
         FIApplyPreferences(); Settle();
         Check(a.hidden && b.hidden && NSHeight(a.frame)==0 && NSHeight(b.frame)==0,@"Disabled dual addresses reserve empty space");
@@ -338,6 +371,8 @@ int main(void) {
         FITestBrowserContent *a = (FITestBrowserContent *)host.contentViewController;
         FITestBrowserContent *b = (FITestBrowserContent *)second.contentViewController;
         FITestBrowserContainer *left = a.browserContainerController, *right = b.browserContainerController;
+        NSLayoutConstraint *fullWindowWidth = [left.view.widthAnchor constraintEqualToConstant:NSWidth(left.view.frame)];
+        fullWindowWidth.active = YES;
         NSView *hostRoot = host.contentView, *secondRoot = second.contentView;
         NSArray<NSLayoutConstraint *> *oldConstraints = [hostRoot.constraints copy];
         @try {
@@ -358,6 +393,11 @@ int main(void) {
             Check([FinderiumDualMode isBorrowedWindow:second], @"Guest window not marked as borrowed");
             Settle(); FIAttachTabStrip(host); Settle();
             TestPairAddresses(host,second,left,right);
+            Check(!fullWindowWidth.active,@"Native full-window sizing survived borrowing the left browser");
+            Check([FinderiumDualMode toggleForWindow:host] && fullWindowWidth.active,@"Unpair did not restore native browser sizing");
+            fullWindowWidth.active = NO;
+            Check([FinderiumDualMode toggleForWindow:host],@"Could not re-pair after restoring native browser sizing");
+            Settle(); FIAttachTabStrip(host); Settle();
             for (FITestBrowserContainer *pane in @[left,right])
                 Check(fabs(pane.sidebarSplitViewController.splitViewItems.firstObject.viewController.view.additionalSafeAreaInsets.top-FIGeometry().sidebarTopSpacing)<.01,@"Dual Mode accumulated sidebar top spacing");
             if (alternative) {

@@ -215,6 +215,11 @@ static void TestAddressBar(NSWindow *host) {
                 NSMaxX(surface.frame)==NSWidth(bar.bounds)-8 && surface.cornerRadius==11,@"Address field geometry differs from specification");
             NSTextField *field = [bar valueForKey:@"field"];
             Check(field.font.pointSize==13 && field.isEditable,@"Address field is not editable at 13pt");
+            Check(NSWidth(field.frame)>100 && NSMaxX(field.frame)<NSMinX(((NSButton *)[bar valueForKey:@"pathButton"]).frame),@"Deferred glass layout collapsed the address controls");
+            NSView *root = host.contentView.superview;
+            NSPoint inputPoint = [field convertPoint:NSMakePoint(NSMidX(field.bounds),NSMidY(field.bounds)) toView:root.superview];
+            NSView *inputHit = [root hitTest:inputPoint];
+            Check(inputHit==field || [inputHit isDescendantOf:field],@"Address input is blocked by the titlebar/glass hit hierarchy");
             Check([field.stringValue isEqualToString:controller.folderURL.path],@"Address used the Finder placeholder URL");
             NSRect row = [bar convertRect:bar.bounds toView:nil];
             NSSplitViewController *split = (NSSplitViewController *)host.contentViewController;
@@ -224,7 +229,10 @@ static void TestAddressBar(NSWindow *host) {
             Check(fabs(NSMinY(row)-NSMaxY(host.contentLayoutRect))<1,@"Address row overlaps the folder's working area");
             Check(NSEqualRects(host.frame,originalFrame),@"Enabling the address bar resized the window");
             NSButton *button = [bar valueForKey:@"pathButton"];
-            [button performClick:nil];
+            NSPoint buttonPoint = [button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds)) toView:root.superview];
+            NSView *buttonHit = [root hitTest:buttonPoint];
+            Check(buttonHit==button || [buttonHit isDescendantOf:button],@"Address copy button is blocked by the titlebar/glass hit hierarchy");
+            [(NSButton *)buttonHit performClick:nil];
             NSString *copied = [[NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"] stringForType:NSPasteboardTypeString];
             Check([copied isEqualToString:controller.folderURL.path],@"Copy path changed quotes or shell characters");
             field.stringValue = @"../Folder B's $(data)";
@@ -240,13 +248,28 @@ static void TestAddressBar(NSWindow *host) {
             [host makeFirstResponder:nil];
             [bar refresh];
             Check([field.stringValue isEqualToString:controller.folderURL.path],@"Address did not follow external navigation");
+            [host makeFirstResponder:field];
+            ((NSTextView *)field.currentEditor).string = @"/tmp/Typed in the actual field editor";
+            Check([bar control:field textView:(NSTextView *)field.currentEditor doCommandBySelector:@selector(insertNewline:)],@"Enter was not handled by the address editor");
+            Check([requested.path isEqual:@"/tmp/Typed in the actual field editor"],@"Enter navigated using the previous field value");
             requested = nil;
             field.stringValue = @"https://example.com";
             [field sendAction:field.action to:field.target];
             Check(requested == nil,@"Address opened a non-file URL");
             controller.folderURL = nil;
             [bar refresh];
-            Check(!field.isEditable && !button.isEnabled,@"Virtual Finder location exposes a fabricated filesystem path");
+            Check(field.isEditable && [field.stringValue isEqual:host.title],@"A location without a file URL must still accept an absolute address");
+            FISetAddressFolderResolverForTesting(^(NSWindow *source, void (^done)(NSURL *)) {
+                Check(source==host,@"Copy fallback targeted another source");
+                done([NSURL fileURLWithPath:@"/Volumes/Data"]);
+            });
+            [button performClick:nil];
+            Check([[[NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"] stringForType:NSPasteboardTypeString] isEqual:@"/Volumes/Data"],@"Copy fallback did not resolve a volume's real path");
+            FISetAddressFolderResolverForTesting(nil);
+            controller.folderURL = nil; [bar refresh];
+            field.stringValue = @"/tmp/Absolute address from a virtual location";
+            [field sendAction:field.action to:field.target];
+            Check([requested.path isEqual:@"/tmp/Absolute address from a virtual location"],@"Absolute navigation was locked without an initial URL");
             controller.folderURL = [NSURL fileURLWithPath:@"/tmp/Folder A's $data"];
             SetFlag(@"addressBarEnabled",NO);
             FIApplyPreferences(); Settle();
@@ -256,6 +279,7 @@ static void TestAddressBar(NSWindow *host) {
     } @finally {
         [host makeFirstResponder:nil];
         FISetAddressNavigationHandlerForTesting(nil);
+        FISetAddressFolderResolverForTesting(nil);
         SetFlag(@"addressBarEnabled",NO);
         host.windowController = originalController;
         host.representedURL = originalURL;

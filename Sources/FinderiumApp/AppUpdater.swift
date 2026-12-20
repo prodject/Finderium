@@ -27,14 +27,23 @@ final class AppUpdater {
     private var progressWindow: UpdateProgressWindowController?
     private var progressVersion = ""
     private let showsProgress: Bool
+    var prepareForRestart: ((@escaping (Bool) -> Void) -> Void)?
+    var restartPreparationCancelled: (() -> Void)?
+    private let replacementScheduler: ((URL, URL, Bool) throws -> Void)?
+    private let requestTermination: @MainActor () -> Void
     private let session: URLSession
     private let confirmation: ((String) -> Bool)?
     private(set) var busy = false
     private(set) var message = "Ready to check for updates."
     private(set) var detail = ""
-    init(session: URLSession = .shared, showsProgress: Bool = true, confirmation: ((String) -> Bool)? = nil) {
+    init(session: URLSession = .shared, showsProgress: Bool = true,
+         replacement: ((URL, URL, Bool) throws -> Void)? = nil,
+         termination: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
+         confirmation: ((String) -> Bool)? = nil) {
         self.session = session
         self.showsProgress = showsProgress
+        self.replacementScheduler = replacement
+        self.requestTermination = termination
         self.confirmation = confirmation
     }
     var automatic: Bool {
@@ -154,13 +163,8 @@ final class AppUpdater {
                     }
                 }.value
                 try Task.checkCancellation()
-                report("Installing update…", detail: release.tag_name)
-                try scheduleReplacement(candidate: candidate, directory: directory)
+                try await installPreparedUpdate(candidate: candidate, directory: directory)
                 handedOff = true
-                pendingDirectory = directory
-                progressWindow?.close()
-                progressWindow = nil
-                NSApp.terminate(nil) // The app delegate first waits for Finder to acknowledge service stop.
             } catch {
                 if Task.isCancelled {
                     progressWindow?.close()
@@ -169,6 +173,28 @@ final class AppUpdater {
                 } else { report("Update failed", detail: error.localizedDescription) }
             }
         }
+    }
+
+    func installPreparedUpdate(candidate: URL, directory: URL) async throws {
+        var handedOff = false
+        defer { if !handedOff { restartPreparationCancelled?() } }
+        // Stop while the normal event loop is still running. Asking AppKit to
+        // terminate first can strand the asynchronous stop/reply handshake.
+        let resumeService = FinderiumDefaults.flag(FinderiumDefaults.service)
+        report("Waiting for Finderium to stop…")
+        guard let prepareForRestart else { throw UpdateError(L("Could not stop Finderium for the update.")) }
+        let stopped = await withCheckedContinuation { continuation in
+            prepareForRestart { continuation.resume(returning: $0) }
+        }
+        guard stopped else { throw UpdateError(L("Could not stop Finderium for the update.")) }
+        report("Installing update…")
+        if let replacementScheduler { try replacementScheduler(candidate, directory, resumeService) }
+        else { try scheduleReplacement(candidate: candidate, directory: directory, resumeService: resumeService) }
+        pendingDirectory = directory
+        progressWindow?.close()
+        progressWindow = nil
+        handedOff = true
+        requestTermination()
     }
 
     private var lastDownloadPercent: Int?
@@ -313,7 +339,7 @@ final class AppUpdater {
 
     /// A separate process survives app termination. It stages on the destination volume,
     /// retains a rollback copy, and starts the new app as the logged-in user.
-    private func scheduleReplacement(candidate: URL, directory: URL) throws {
+    private func scheduleReplacement(candidate: URL, directory: URL, resumeService: Bool) throws {
         let destination = "/Applications/Finderium.app"
         let script = directory.appendingPathComponent("replace.sh")
         let log = FileManager.default.homeDirectoryForCurrentUser
@@ -369,8 +395,14 @@ final class AppUpdater {
         """#
         try source.write(to: script, atomically: true, encoding: .utf8)
         let progressFile = FileManager.default.temporaryDirectory.appendingPathComponent("Finderium-update-progress-\(UUID().uuidString)")
-        guard FileManager.default.createFile(atPath: progressFile.path, contents: Data("waiting".utf8), attributes: [.posixPermissions: 0o600]),
-              let executable = Bundle.main.executableURL else { throw UpdateError(L("Could not create update log")) }
+        guard let helper = Bundle.main.url(forResource: "FinderiumUpdate", withExtension: "app"),
+              let executable = Bundle(url: helper)?.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw UpdateError(L("Update progress helper is missing. Reinstall Finderium."))
+        }
+        guard FileManager.default.createFile(atPath: progressFile.path, contents: Data("waiting".utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw UpdateError(L("Could not create update log"))
+        }
         let monitor = Process()
         monitor.executableURL = executable
         monitor.arguments = ["--update-progress", progressFile.path, progressVersion, String(ProcessInfo.processInfo.processIdentifier)]
@@ -383,7 +415,7 @@ final class AppUpdater {
         var scheduled = false
         defer { if !scheduled { try? "failed".write(to: progressFile, atomically: true, encoding: .utf8) } }
         let arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier), candidate.path,
-                         destination, String(getuid()), directory.path, log.path, FinderiumDefaults.flag(FinderiumDefaults.service) ? "1" : "0",
+                         destination, String(getuid()), directory.path, log.path, resumeService ? "1" : "0",
                          LoginItem.enabled ? "1" : "0", progressFile.path]
         if FileManager.default.isWritableFile(atPath: "/Applications") &&
             (!FileManager.default.fileExists(atPath: destination) || FileManager.default.isWritableFile(atPath: destination)) {

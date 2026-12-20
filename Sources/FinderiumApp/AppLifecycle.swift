@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import FinderiumCore
 import ServiceManagement
 
@@ -9,6 +10,38 @@ enum LoginItem {
     static func setEnabled(_ enabled: Bool) throws {
         if enabled { try SMAppService.mainApp.register() }
         else { try SMAppService.mainApp.unregister() }
+    }
+}
+
+enum AppProcessRole {
+    static func isUpdateProgressProcess(_ pid: pid_t) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4, size <= 262_144 else { return false }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &bytes, &size, nil, 0) == 0,
+              let args = arguments(in: Data(bytes.prefix(size))) else { return false }
+        return args.count == 5 && args[1] == "--update-progress" && Int32(args[4]) != nil
+    }
+
+    // Read argc arguments only. Environment variables are deliberately excluded.
+    static func arguments(in data: Data) -> [String]? {
+        guard data.count > 4 else { return nil }
+        let argc = data.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+        guard argc > 0, argc <= 128 else { return nil }
+        let bytes = [UInt8](data)
+        var cursor = 4
+        while cursor < bytes.count && bytes[cursor] != 0 { cursor += 1 }
+        while cursor < bytes.count && bytes[cursor] == 0 { cursor += 1 }
+        var result: [String] = []
+        for _ in 0..<argc {
+            let start = cursor
+            while cursor < bytes.count && bytes[cursor] != 0 { cursor += 1 }
+            guard cursor < bytes.count, let arg = String(bytes: bytes[start..<cursor], encoding: .utf8) else { return nil }
+            result.append(arg)
+            cursor += 1
+        }
+        return result
     }
 }
 

@@ -855,9 +855,16 @@ void FIDrawToolbarSurface(NSView *view) {
 
 @interface FinderiumToolbarSpace : NSView
 @property (nonatomic, weak) NSView *nativeToolbar;
+@property (nonatomic, weak) FinderiumAddressBar *addressBar;
 @end
 @implementation FinderiumToolbarSpace
 - (NSView *)hitTest:(NSPoint)point {
+    FinderiumAddressBar *address = self.addressBar;
+    if (address.superview && !address.isHiddenOrHasHiddenAncestor) {
+        NSPoint local = [address.superview convertPoint:point fromView:self.superview];
+        NSView *hit = [address hitTest:local];
+        if (hit) return hit;
+    }
     NSMutableArray<NSView *> *views=[NSMutableArray arrayWithArray:self.nativeToolbar.subviews ?: @[]];
     while (views.count) {
         NSView *view=views.lastObject; [views removeLastObject];
@@ -1273,6 +1280,7 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
         [chrome.addressBar removeFromSuperview];
         chrome.addressBar = nil;
     }
+    ((FinderiumToolbarSpace *)chrome.toolbarSpace.view).addressBar = chrome.addressBar;
     NSRect backdrop=chrome.toolbarBackdrop.frame;
     backdrop.origin.y=toolbar.bounds.origin.y;
     backdrop.size.height=NSHeight(toolbar.bounds);

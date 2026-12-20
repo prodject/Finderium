@@ -72,7 +72,8 @@ final class MenuController: NSObject, NSApplicationDelegate {
         // A second launch opens the existing menu app's settings.
         if let identifier = Bundle.main.bundleIdentifier,
            let existing = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-            .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier &&
+                !$0.isTerminated && !AppProcessRole.isUpdateProgressProcess($0.processIdentifier) }) {
             DistributedNotificationCenter.default().postNotificationName(
                 Notification.Name("com.finderium.showSettings"), object: nil, deliverImmediately: true)
             existing.activate(options: [])
@@ -117,6 +118,20 @@ final class MenuController: NSObject, NSApplicationDelegate {
             FinderiumDefaults.set(true, for: FinderiumDefaults.service)
         }
         if CommandLine.arguments.contains("--resume-login") { try? LoginItem.setEnabled(true) }
+        AppUpdater.shared.prepareForRestart = { [weak self] done in
+            guard let self else { done(false); return }
+            self.exiting = true
+            self.refreshStatus()
+            self.service.stop(preserveStartupState: true, failure: { [weak self] _ in
+                self?.exiting = false
+                self?.refreshStatus()
+                done(false)
+            }, completion: { done(true) })
+        }
+        AppUpdater.shared.restartPreparationCancelled = { [weak self] in
+            self?.exiting = false
+            self?.refreshStatus()
+        }
         DispatchQueue.main.async { [weak self] in
             self?.offerExtensionUpdate()
             self?.service.begin()
@@ -190,7 +205,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
         exiting = true
         refreshStatus()
         DispatchQueue.main.async { [weak self] in
-            self?.service.stop(preserveStartupState: true) { NSApp.reply(toApplicationShouldTerminate: true) }
+            self?.service.stop(preserveStartupState: true, completion: { NSApp.reply(toApplicationShouldTerminate: true) })
         }
         // Stop failure leaves the app open and allows a later retry.
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -210,7 +225,7 @@ final class MenuController: NSObject, NSApplicationDelegate {
 }
 
 MainActor.assumeIsolated {
-    if !UpdateProgressMonitor.runIfRequested() {
+    if !UpdateProgressMonitor.runIfRequested(), Bundle.main.bundleIdentifier != "com.finderium.updater-progress" {
         let app = NSApplication.shared
         let controller = MenuController()
         app.setActivationPolicy(.accessory)

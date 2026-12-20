@@ -96,9 +96,8 @@ static void FIBrowserInsets(id object, SEL selector, NSEdgeInsets insets) {
 @implementation FinderiumPaneBody
 - (void)layout {
     [super layout];
-    if (self.browser.superview == self && !NSEqualRects(self.browser.frame, self.bounds)) {
-        self.browser.frame = self.bounds;
-    }
+    self.browser.needsLayout = YES;
+    [self.browser layoutSubtreeIfNeeded];
 }
 @end
 
@@ -279,8 +278,18 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     }
     pane.originalInsets = ((NSEdgeInsets (*)(id, SEL))objc_msgSend)(manager, NSSelectorFromString(@"browserViewContentInsets"));
     NSMutableArray *constraints = [NSMutableArray array];
-    for (NSLayoutConstraint *constraint in pane.originalParent.constraints) {
-        if (constraint.firstItem == browser || constraint.secondItem == browser) [constraints addObject:constraint];
+    for (NSView *owner = pane.originalParent; owner; owner = owner.superview) {
+        for (NSLayoutConstraint *constraint in owner.constraints) {
+            if (constraint.firstItem == browser || constraint.secondItem == browser) [constraints addObject:constraint];
+        }
+    }
+    // Finder can keep a full-window width on the browser itself. Retain its
+    // internal child layout, but suspend absolute outer sizing while borrowed.
+    for (NSLayoutConstraint *constraint in browser.constraints) {
+        if (constraint.firstItem == browser && !constraint.secondItem &&
+            (constraint.firstAttribute == NSLayoutAttributeWidth || constraint.firstAttribute == NSLayoutAttributeHeight)) {
+            [constraints addObject:constraint];
+        }
     }
     pane.originalConstraints = constraints;
     return pane;
@@ -341,11 +350,20 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     ]];
     [NSLayoutConstraint deactivateConstraints:pane.originalConstraints];
     [pane.browserView removeFromSuperview];
-    pane.browserView.translatesAutoresizingMaskIntoConstraints = YES;
-    pane.browserView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    pane.browserView.translatesAutoresizingMaskIntoConstraints = NO;
+    pane.browserView.autoresizingMask = NSViewNotSizable;
     [pane.body addSubview:pane.browserView];
     ((FinderiumPaneBody *)pane.body).browser = pane.browserView;
-    pane.browserView.frame = pane.body.bounds;
+    // Finder may lay out a borrowed browser using its old full window size.
+    // Keep an actual constraint boundary, rather than correcting its frame only
+    // when the parent happens to receive another layout pass.
+    pane.embeddingConstraints = @[
+        [pane.browserView.leadingAnchor constraintEqualToAnchor:pane.body.leadingAnchor],
+        [pane.browserView.trailingAnchor constraintEqualToAnchor:pane.body.trailingAnchor],
+        [pane.browserView.topAnchor constraintEqualToAnchor:pane.body.topAnchor],
+        [pane.browserView.bottomAnchor constraintEqualToAnchor:pane.body.bottomAnchor]
+    ];
+    [NSLayoutConstraint activateConstraints:pane.embeddingConstraints];
     ((void (*)(id, SEL, NSEdgeInsets))objc_msgSend)(pane.layoutManager,
         NSSelectorFromString(@"setBrowserViewContentInsets:"), pane.originalInsets);
     return YES;

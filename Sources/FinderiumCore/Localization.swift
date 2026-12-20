@@ -23,6 +23,8 @@ public enum Localization {
         return language == .english ? pair.0 : pair.1
     }
     private static let strings: [String: (String, String)] = [
+        "Update progress helper is missing. Reinstall Finderium.": ("Update progress helper is missing. Reinstall Finderium.", "Отсутствует помощник обновления. Переустановите Finderium."),
+        "Could not stop Finderium for the update.": ("Could not stop Finderium for the update.", "Не удалось остановить Finderium для обновления. Приложение осталось открытым."),
         "Address bar": ("Address bar", "Адресная строка"),
         "Show the folder path with navigation and copying. Each Dual Mode pane has its own address.": ("Show the folder path with navigation and copying. Each Dual Mode pane has its own address.", "Путь к папке с переходом и копированием. В Dual Mode у каждой панели свой адрес."),
         "Would you like to install the update?": ("Would you like to install the update?", "Хотите установить обновление?"),

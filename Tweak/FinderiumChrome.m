@@ -3,8 +3,12 @@
 
 #ifdef FINDERIUM_CHROME_TESTING
 static void (^FIAddressNavigationHandler)(NSWindow *, NSURL *, void (^)(BOOL));
+static void (^FIAddressFolderResolver)(NSWindow *, void (^)(NSURL *));
 void FISetAddressNavigationHandlerForTesting(void (^handler)(NSWindow *, NSURL *, void (^)(BOOL))) {
     FIAddressNavigationHandler = [handler copy];
+}
+void FISetAddressFolderResolverForTesting(void (^handler)(NSWindow *, void (^)(NSURL *))) {
+    FIAddressFolderResolver = [handler copy];
 }
 #endif
 
@@ -28,9 +32,50 @@ BOOL FINavigateToFolder(NSWindow *source, NSURL *url, void (^completion)(BOOL)) 
     };
     NSError *error = nil;
     if (![task launchAndReturnError:&error]) { task.terminationHandler = nil; return NO; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if (task.running) [task terminate];
+    });
     return YES;
 #endif
 }
+
+static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)) {
+    NSURL *url = [FinderiumDualMode folderURLForSourceWindow:source];
+    if (url) { completion(url); return; }
+#ifdef FINDERIUM_CHROME_TESTING
+    if (FIAddressFolderResolver) FIAddressFolderResolver(source,completion);
+    else completion(nil);
+#else
+    if (!FIIsFolderWindow(source)) { completion(nil); return; }
+    [FinderiumDualMode activatePaneForSourceWindow:source];
+    NSTask *task = [NSTask new];
+    NSPipe *output = [NSPipe pipe];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    task.arguments = @[@"-e", @"on run argv\n tell application \"Finder\" to return POSIX path of (target of Finder window id (item 1 of argv as integer) as alias)\nend run",
+        [NSString stringWithFormat:@"%ld",(long)source.windowNumber]];
+    task.standardOutput = output;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    task.terminationHandler = ^(NSTask *finished) {
+        NSData *bytes = [output.fileHandleForReading readDataToEndOfFile];
+        NSString *path = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+        if ([path hasSuffix:@"\n"]) path = [path substringToIndex:path.length-1];
+        NSURL *resolved = finished.terminationStatus==0 && path.isAbsolutePath ? [NSURL fileURLWithPath:path isDirectory:YES] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(resolved); });
+    };
+    if (![task launchAndReturnError:NULL]) { task.terminationHandler = nil; completion(nil); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if (task.running) [task terminate];
+    });
+#endif
+}
+
+// Glass is a background, not the owner of the input hierarchy. Its private
+// content layout is deferred and must not determine control frames or hits.
+@interface FinderiumAddressGlass : NSGlassEffectView
+@end
+@implementation FinderiumAddressGlass
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
 
 @interface FinderiumAddressBar ()
 @property (nonatomic, strong) NSGlassEffectView *surface;
@@ -45,16 +90,14 @@ BOOL FINavigateToFolder(NSWindow *source, NSURL *url, void (^completion)(BOOL)) 
 - (instancetype)initWithHostWindow:(NSWindow *)window {
     if (!(self = [super initWithFrame:NSZeroRect])) return nil;
     self.sourceWindow = window;
-    self.surface = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
+    self.surface = [[FinderiumAddressGlass alloc] initWithFrame:NSZeroRect];
     self.surface.style = NSGlassEffectViewStyleRegular;
     self.surface.cornerRadius = 11;
-    NSView *inner = [NSView new];
-    self.surface.contentView = inner;
     [self addSubview:self.surface];
     self.icon = [NSImageView new];
     self.icon.image = [NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:nil];
     self.icon.contentTintColor = NSColor.controlAccentColor;
-    [inner addSubview:self.icon];
+    [self addSubview:self.icon];
     self.field = [[NSTextField alloc] initWithFrame:NSZeroRect];
     self.field.bordered = NO;
     self.field.bezeled = NO;
@@ -66,30 +109,30 @@ BOOL FINavigateToFolder(NSWindow *source, NSURL *url, void (^completion)(BOOL)) 
     self.field.delegate = self;
     self.field.target = self;
     self.field.action = @selector(navigate:);
-    [inner addSubview:self.field];
+    [self addSubview:self.field];
     self.pathButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:nil]
         target:self action:@selector(copyPath:)];
     self.pathButton.bordered = NO;
     self.pathButton.contentTintColor = NSColor.secondaryLabelColor;
-    [inner addSubview:self.pathButton];
+    [self addSubview:self.pathButton];
     [self refresh];
     return self;
 }
 - (void)layout {
     [super layout];
     self.surface.frame = NSMakeRect(8,5,MAX(0,NSWidth(self.bounds)-16),30);
-    NSView *inner = self.surface.contentView;
-    self.icon.frame = NSMakeRect(10,7,16,16);
-    self.pathButton.frame = NSMakeRect(MAX(0,NSWidth(inner.bounds)-30),3,26,24);
-    self.field.frame = FICenteredLabelFrame(self.field,34,15,MAX(0,NSWidth(inner.bounds)-68));
+    self.icon.frame = NSMakeRect(18,12,16,16);
+    self.pathButton.frame = NSMakeRect(MAX(8,NSWidth(self.bounds)-38),8,26,24);
+    self.field.frame = FICenteredLabelFrame(self.field,42,20,MAX(0,NSWidth(self.bounds)-84));
 }
+- (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)drawRect:(NSRect)dirtyRect { FIDrawToolbarSurface(self); }
 - (void)refresh {
     NSURL *url = [FinderiumDualMode folderURLForSourceWindow:self.sourceWindow];
     self.folderURL = url;
-    self.field.editable = url != nil && !self.navigating;
+    self.field.editable = !self.navigating;
     self.field.selectable = YES;
-    self.pathButton.enabled = url != nil;
+    self.pathButton.enabled = self.sourceWindow != nil;
     self.pathButton.toolTip = FIText(@"Copy folder path",@"Скопировать путь к папке");
     [self.pathButton setAccessibilityLabel:self.pathButton.toolTip];
     [self.field setAccessibilityLabel:FIText(@"Folder path",@"Путь к папке")];
@@ -102,25 +145,35 @@ BOOL FINavigateToFolder(NSWindow *source, NSURL *url, void (^completion)(BOOL)) 
     }
 }
 - (void)copyPath:(id)sender {
-    [self refresh];
-    if (!self.folderURL) return;
+    __weak FinderiumAddressBar *weakSelf = self;
+    FIResolveAddressFolder(self.sourceWindow, ^(NSURL *url) {
+        FinderiumAddressBar *bar = weakSelf;
+        if (!bar) return;
+        if (!url) { NSBeep(); return; }
+        bar.folderURL = url;
+        if (!bar.field.currentEditor) bar.field.stringValue = url.path.stringByAbbreviatingWithTildeInPath;
 #ifdef FINDERIUM_CHROME_TESTING
     NSPasteboard *board = [NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"];
 #else
     NSPasteboard *board = NSPasteboard.generalPasteboard;
 #endif
     [board clearContents];
-    [board setString:self.folderURL.path forType:NSPasteboardTypeString];
+        [board setString:url.path forType:NSPasteboardTypeString];
+    });
 }
 - (void)navigate:(id)sender {
-    if (self.navigating || !self.folderURL) return;
-    NSString *text = [self.field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (self.navigating) return;
+    NSString *input = self.field.currentEditor ? self.field.currentEditor.string : self.field.stringValue;
+    NSString *text = [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!text.length) return;
     NSURL *url = nil;
     if ([text hasPrefix:@"file://"]) url = [NSURL URLWithString:text];
     else {
         NSString *path = text.stringByExpandingTildeInPath;
-        if (!path.isAbsolutePath) path = [self.folderURL.path stringByAppendingPathComponent:path];
+        if (!path.isAbsolutePath) {
+            if (!self.folderURL) { NSBeep(); return; }
+            path = [self.folderURL.path stringByAppendingPathComponent:path];
+        }
         url = [NSURL fileURLWithPath:path.stringByStandardizingPath isDirectory:YES];
     }
     if (!url.isFileURL || ([text containsString:@"://"] && ![text hasPrefix:@"file://"])) { NSBeep(); return; }
@@ -143,6 +196,7 @@ BOOL FINavigateToFolder(NSWindow *source, NSURL *url, void (^completion)(BOOL)) 
     if (!started) { self.navigating = NO; [self refresh]; NSBeep(); }
 }
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)selector {
+    if (selector == @selector(insertNewline:)) { [self navigate:control]; return YES; }
     if (selector != @selector(cancelOperation:)) return NO;
     [self.window makeFirstResponder:nil];
     [self refresh];

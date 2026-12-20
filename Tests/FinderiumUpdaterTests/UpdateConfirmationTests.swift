@@ -3,7 +3,8 @@ import AppKit
 func L(_ value: String) -> String { value }
 enum FinderiumDefaults {
     static let service = "serviceEnabled"
-    static func flag(_ key: String) -> Bool { true }
+    static var requested = true
+    static func flag(_ key: String) -> Bool { requested }
     static func defaults() -> UserDefaults { .standard }
 }
 enum LoginItem { static let enabled = false }
@@ -43,17 +44,22 @@ struct UpdateConfirmationTests {
         fatalError("Updater did not finish")
     }
     @MainActor static func main() async {
+        var argc = Int32(2)
+        var argumentData = withUnsafeBytes(of: &argc) { Data($0) }
+        argumentData.append(Data("/Applications/Finderium.app/Contents/MacOS/Finderium\0\0Finderium\0--settings\0SECRET=--update-progress\0".utf8))
+        precondition(AppProcessRole.arguments(in: argumentData) == ["Finderium", "--settings"], "Role detection read environment variables as arguments")
+        precondition(!AppProcessRole.isUpdateProgressProcess(ProcessInfo.processInfo.processIdentifier))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UpdateProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         var prompts = 0
-        let later = AppUpdater(session: session, showsProgress: false) { version in
+        let later = AppUpdater(session: session, showsProgress: false, confirmation: { version in
             precondition(version == "9.0.0")
             prompts += 1
             precondition(UpdateProtocol.downloads == 0)
             return false
-        }
+        })
         later.check(); later.check()
         await wait(later)
         precondition(prompts == 1 && UpdateProtocol.downloads == 0)
@@ -61,16 +67,16 @@ struct UpdateConfirmationTests {
         later.check(); await wait(later)
         precondition(prompts == 2 && UpdateProtocol.downloads == 0)
 
-        let install = AppUpdater(session: session, showsProgress: false) { _ in
+        let install = AppUpdater(session: session, showsProgress: false, confirmation: { _ in
             precondition(UpdateProtocol.downloads == 0)
             return true
-        }
+        })
         install.check(); await wait(install)
         precondition(UpdateProtocol.downloads == 1)
         precondition(install.message == "Update failed") // fixture intentionally cancels download
 
         UpdateProtocol.tag = "Release-1.34.1"
-        let current = AppUpdater(session: session, showsProgress: false) { _ in fatalError("Prompted for installed version") }
+        let current = AppUpdater(session: session, showsProgress: false, confirmation: { _ in fatalError("Prompted for installed version") })
         current.check(); await wait(current)
         precondition(current.message == "Finderium is up to date.")
         precondition(UpdateProtocol.downloads == 1)
@@ -82,6 +88,36 @@ struct UpdateConfirmationTests {
         for tag in ["Release-", "Release-1.34.1-beta", "garbage1.34.1", "1..34"] {
             precondition(AppVersion.normalized(tag) == nil)
         }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let candidate = directory.appendingPathComponent("Finderium.app")
+        var events: [String] = []
+        var acknowledgement: ((Bool) -> Void)?
+        let restart = AppUpdater(session: session, showsProgress: false, replacement: { _, _, resume in
+            precondition(!FinderiumDefaults.requested && resume, "Service resume preference was lost during shutdown")
+            events.append("replace")
+        }, termination: { events.append("quit") })
+        restart.prepareForRestart = { done in events.append("stop"); acknowledgement = done }
+        let installation = Task { try await restart.installPreparedUpdate(candidate: candidate, directory: directory) }
+        for _ in 0..<500 where acknowledgement == nil { await Task.yield() }
+        precondition(acknowledgement != nil, "Updater did not initiate service shutdown")
+        precondition(events == ["stop"], "Replacement or termination started before service acknowledgement")
+        FinderiumDefaults.requested = false
+        acknowledgement?(true)
+        try! await installation.value
+        precondition(events == ["stop", "replace", "quit"], "Update did not request automatic app termination")
+        var cancelled = false
+        let failedStop = AppUpdater(session: session, showsProgress: false, replacement: { _, _, _ in
+            fatalError("Replaced the app without stopping its service")
+        }, termination: { fatalError("Quit without stopping its service") })
+        failedStop.prepareForRestart = { $0(false) }
+        failedStop.restartPreparationCancelled = { cancelled = true }
+        do {
+            try await failedStop.installPreparedUpdate(candidate: candidate, directory: directory)
+            fatalError("Failed stop was accepted")
+        } catch { precondition(cancelled) }
+        print("PASS: update stops the service, preserves resume intent, schedules replacement and quits automatically; stop failure leaves app open")
         print("PASS: Later downloads nothing; Install starts download only after consent; duplicate checks, retry and current version; no real network or installation")
     }
 }

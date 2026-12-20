@@ -15,7 +15,9 @@ enum Installer {
     static var isInstalled = true
     static var injectionPid: String? = "test-finder"
     static var pendingCutItemCount = 0
-    static var serviceAcknowledged: Bool? { FinderiumDefaults.flag(FinderiumDefaults.service) }
+    static var immediateAcknowledgement = true
+    static var acknowledged = true
+    static var serviceAcknowledged: Bool? { immediateAcknowledgement ? FinderiumDefaults.flag(FinderiumDefaults.service) : acknowledged }
     static func activateInFinder(completion: @escaping (String?) -> Void) { completion(nil) }
 }
 
@@ -27,7 +29,7 @@ struct ServiceLifecycleTests {
         beforeRestart.begin()
         precondition(beforeRestart.state == .running)
         var acknowledged = false
-        beforeRestart.stop(preserveStartupState: true) { acknowledged = true }
+        beforeRestart.stop(preserveStartupState: true, completion: { acknowledged = true })
         precondition(acknowledged && beforeRestart.state == .stopped)
         precondition(!beforeRestart.requested)
         precondition(FinderiumDefaults.shouldResumeService())
@@ -54,6 +56,27 @@ struct ServiceLifecycleTests {
         let legacyStopped = ServiceController()
         legacyStopped.begin()
         precondition(!legacyStopped.requested && legacyStopped.state == .stopped)
+        var date = Date()
+        FinderiumDefaults.values = [FinderiumDefaults.service: true]
+        let delayed = ServiceController(now: { date })
+        delayed.begin()
+        Installer.immediateAcknowledgement = false
+        var didExit = false
+        var failure: String?
+        delayed.stop(preserveStartupState: true, failure: { failure = $0 }, completion: { didExit = true })
+        precondition(!didExit && failure == nil && delayed.state == .stopping)
+        Installer.acknowledged = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        precondition(didExit && failure == nil && delayed.state == .stopped)
+        precondition(FinderiumDefaults.shouldResumeService())
+        delayed.start()
+        Installer.acknowledged = true
+        didExit = false
+        delayed.stop(preserveStartupState: true, failure: { failure = $0 }, completion: { didExit = true })
+        date = date.addingTimeInterval(6)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        precondition(!didExit && failure != nil, "Missing acknowledgement must fail without quitting or a hidden modal alert")
+        Installer.immediateAcknowledgement = true
         print("PASS: shutdown/relaunch, explicit Stop, start-after-stop, update/relaunch, legacy stopped state; no Finder changes")
     }
 }

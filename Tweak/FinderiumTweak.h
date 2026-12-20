@@ -125,6 +125,7 @@ void FIRememberClosedTab(NSWindow *window);
 #ifdef FINDERIUM_CHROME_TESTING
 void FISetReopenHandlerForTesting(void (^_Nullable handler)(NSURL *, void (^)(BOOL)));
 void FISetAddressNavigationHandlerForTesting(void (^_Nullable handler)(NSWindow *, NSURL *, void (^)(BOOL)));
+void FISetAddressFolderResolverForTesting(void (^_Nullable handler)(NSWindow *, void (^)(NSURL *_Nullable)));
 #endif
 NSString *FIShortcutKeyForEvent(NSEvent *event);
 NSEvent *_Nullable FIHandleKeyEvent(NSEvent *event, NSWindow *window);

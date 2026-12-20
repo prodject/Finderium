@@ -11,11 +11,13 @@ import sys
 from pathlib import Path
 root, output = map(Path, sys.argv[1:])
 source = (root / 'Sources/FinderiumApp/AppLifecycle.swift').read_text()
+role = source[source.index('enum AppProcessRole {'):source.index('enum AppVersion {')]
+(output / 'AppProcessRole.swift').write_text('import Foundation\nimport Darwin\n' + role)
 version = source[source.index('enum AppVersion {'):]
 version = version.replace('static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown" }', 'static let current = "1.34.1"')
 (output / 'AppVersion.swift').write_text('import Foundation\n' + version)
 PYTHON
-xcrun swiftc "$TEST_BUILD/AppVersion.swift" "$TEST_BUILD/AppUpdater.swift" "$TEST_BUILD/UpdateProgress.swift" \
+xcrun swiftc "$TEST_BUILD/AppVersion.swift" "$TEST_BUILD/AppProcessRole.swift" "$TEST_BUILD/AppUpdater.swift" "$TEST_BUILD/UpdateProgress.swift" \
     "$ROOT/Tests/FinderiumUpdaterTests/UpdateConfirmationTests.swift" -o "$TEST_BUILD/updater-tests"
 "$TEST_BUILD/updater-tests"
 xcrun swiftc "$TEST_BUILD/AppVersion.swift" "$TEST_BUILD/AppUpdater.swift" "$TEST_BUILD/UpdateProgress.swift" \

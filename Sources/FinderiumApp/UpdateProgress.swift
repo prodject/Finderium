@@ -30,13 +30,19 @@ final class UpdateProgressWindowController: NSWindowController {
         panel.hasShadow = true
         panel.appearance = NSAppearance(named: .darkAqua)
         super.init(window: panel)
-        let glass = NSGlassEffectView(frame: panel.contentView!.bounds)
+        let root = NSView(frame: panel.contentView!.bounds)
+        root.wantsLayer = true
+        root.layer?.cornerRadius = 24
+        root.layer?.cornerCurve = .continuous
+        root.layer?.masksToBounds = true
+        let glass = NSGlassEffectView(frame: root.bounds)
         glass.style = .regular
         glass.cornerRadius = 24
         glass.autoresizingMask = [.width, .height]
         let inner = NSView(frame: glass.bounds)
         glass.contentView = inner
-        panel.contentView = glass
+        root.addSubview(glass)
+        panel.contentView = root
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 10
@@ -111,12 +117,18 @@ final class UpdateProgressWindowController: NSWindowController {
             let frame = window.frame
             let height = ceil(content.fittingSize.height + 36)
             window.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: 390, height: height), display: true)
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.contentView?.displayIfNeeded()
+            window.invalidateShadow()
         }
     }
 
     func present() {
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        window?.contentView?.displayIfNeeded()
+        window?.invalidateShadow()
+        DispatchQueue.main.async { [weak window] in window?.invalidateShadow() }
         NSApp.activate(ignoringOtherApps: true)
     }
 

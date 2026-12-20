@@ -41,6 +41,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSAppleEventsUsageDescription</key><string>Finderium loads and manages its Finder extension.</string>
 </dict></plist>
 PLIST
+# Use a distinct application identity for the progress monitor. Reusing the
+# main app's identity prevents the replacement from passing its instance guard.
+UPDATE_HELPER="$RESOURCES/FinderiumUpdate.app"
+mkdir -p "$UPDATE_HELPER/Contents/MacOS" "$UPDATE_HELPER/Contents/Resources"
+cp "$BIN_DIR/Finderium" "$UPDATE_HELPER/Contents/MacOS/FinderiumUpdate"
+cp "$RESOURCES/Finderium.icns" "$UPDATE_HELPER/Contents/Resources/Finderium.icns"
+cat > "$UPDATE_HELPER/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>FinderiumUpdate</string>
+    <key>CFBundleIdentifier</key><string>com.finderium.updater-progress</string>
+    <key>CFBundleName</key><string>Finderium Update</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIconFile</key><string>Finderium.icns</string>
+    <key>CFBundleShortVersionString</key><string>$FINDERIUM_VERSION</string>
+    <key>CFBundleVersion</key><string>$FINDERIUM_BUILD</string>
+    <key>LSMinimumSystemVersion</key><string>$FINDERIUM_MIN_MACOS</string>
+    <key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+codesign --force --sign - --options runtime "$UPDATE_HELPER"
 codesign --force --sign - --options runtime --entitlements "$ROOT/Sources/FinderiumApp/FinderiumApp.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Built: $APP"
