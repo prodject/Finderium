@@ -16,6 +16,7 @@
 @property (nonatomic, strong) FITestLayoutManager *containerLayoutManager;
 @property (nonatomic, strong) NSViewController *browserViewController;
 @property (nonatomic, strong) NSSplitViewController *sidebarSplitViewController;
+@property (nonatomic, copy) NSURL *folderURL;
 @end
 @implementation FITestBrowserContainer
 - (instancetype)init {
@@ -88,6 +89,7 @@
 @property (nonatomic, weak) FITestBrowserContainer *lastNavigationContainer;
 @end
 @implementation FITestBrowserWindowController
+- (NSURL *)restorableStateRepresentedURL { return self.activeContainer.folderURL; }
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar { return @[@"com.apple.finder.BACK",NSToolbarFlexibleSpaceItemIdentifier,@"views",@"com.apple.finder.ACTN",@"test.emptyExtension"]; }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar { return [self toolbarAllowedItemIdentifiers:toolbar]; }
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)inserted {
@@ -167,6 +169,7 @@ static FITestBrowserWindowController *MakeWindow(NSString *title) {
     window.title = title;
     FITestBrowserContent *content = [FITestBrowserContent new];
     content.browserContainerController = [FITestBrowserContainer new];
+    content.browserContainerController.folderURL = [NSURL fileURLWithPath:[@"/tmp" stringByAppendingPathComponent:title]];
     window.contentViewController = content;
     FITestBrowserWindowController *controller = [[FITestBrowserWindowController alloc] initWithWindow:window];
     NSToolbar *toolbar=[[NSToolbar alloc] initWithIdentifier:@"dual-test.SharedBrowser"];
@@ -178,6 +181,69 @@ static FITestBrowserWindowController *MakeWindow(NSString *title) {
 static NSSplitView *PairSplit(NSWindow *window) {
     NSView *root=[FinderiumDualMode browserRootForWindow:window];
     return [root isKindOfClass:NSSplitView.class] ? (NSSplitView *)root : nil;
+}
+
+static FinderiumAddressBar *AddressIn(NSView *view) {
+    if ([view isKindOfClass:FinderiumAddressBar.class]) return (FinderiumAddressBar *)view;
+    for (NSView *child in view.subviews) {
+        FinderiumAddressBar *bar = AddressIn(child);
+        if (bar) return bar;
+    }
+    return nil;
+}
+
+static void TestPairAddresses(NSWindow *host, NSWindow *second, FITestBrowserContainer *left, FITestBrowserContainer *right) {
+    NSURL *oldLeft = left.folderURL, *oldRight = right.folderURL;
+    CFPreferencesSetAppValue(CFSTR("addressBarEnabled"),kCFBooleanTrue,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    FIApplyPreferences(); Settle(); FIAttachTabStrip(host); Settle();
+    NSSplitView *split = PairSplit(host);
+    FinderiumAddressBar *a = AddressIn(split.arrangedSubviews[0]);
+    FinderiumAddressBar *b = AddressIn(split.arrangedSubviews[1]);
+    Check(a && b && a.sourceWindow==host && b.sourceWindow==second,@"Dual addresses are not bound to their own source windows");
+    for (FinderiumAddressBar *bar in @[a,b]) {
+        Check(NSHeight(bar.frame)==40 && NSMinX(bar.frame)==0 && NSWidth(bar.frame)==NSWidth(bar.superview.bounds),@"Dual address does not fill its pane");
+        NSView *surface = [bar valueForKey:@"surface"];
+        Check(NSHeight(surface.frame)==30 && NSMinX(surface.frame)==8 && NSMaxX(surface.frame)==NSWidth(bar.bounds)-8,@"Dual address field geometry is wrong");
+    }
+    NSRect address = [a convertRect:a.bounds toView:nil];
+    NSRect browser = [left.view convertRect:left.view.bounds toView:nil];
+    Check(NSMaxY(browser)<=NSMinY(address)+1,@"Address bar overlaps native file content");
+    NSTextField *leftField = [a valueForKey:@"field"], *rightField = [b valueForKey:@"field"];
+    Check([leftField.stringValue isEqual:oldLeft.path] && [rightField.stringValue isEqual:oldRight.path],@"Dual addresses display the same folder");
+    __block NSWindow *target = nil;
+    FISetAddressNavigationHandlerForTesting(^(NSWindow *source, NSURL *url, void (^done)(BOOL)) {
+        target = source;
+        FITestBrowserContainer *active = ((FITestBrowserWindowController *)host.windowController).activeContainer;
+        Check(active==(source==host ? left : right),@"Address navigation activated the other pane");
+        active.folderURL = url;
+        done(YES);
+    });
+    @try {
+        rightField.stringValue = @"/tmp/Right folder's $data";
+        [rightField sendAction:rightField.action to:rightField.target];
+        Check(target==second && [right.folderURL.path isEqual:@"/tmp/Right folder's $data"] && [left.folderURL isEqual:oldLeft],@"Right navigation changed the left folder");
+        [a refresh]; [b refresh];
+        Check([leftField.stringValue isEqual:oldLeft.path] && [rightField.stringValue isEqual:right.folderURL.path],@"Focused right container leaked into the left address");
+        leftField.stringValue = @"/tmp/Left folder";
+        [leftField sendAction:leftField.action to:leftField.target];
+        Check(target==host && [left.folderURL.path isEqual:@"/tmp/Left folder"] && [right.folderURL.path isEqual:@"/tmp/Right folder's $data"],@"Left navigation changed the right folder");
+        right.folderURL = [NSURL fileURLWithPath:@"/tmp/Same title different path"];
+        [[FIWindowTabStrip(host) valueForKey:@"timer"] fire];
+        Check([rightField.stringValue isEqual:right.folderURL.path],@"Polling missed a right-pane URL change with unchanged title");
+        for (FinderiumAddressBar *bar in @[a,b]) {
+            [[bar valueForKey:@"pathButton"] performClick:nil];
+            NSString *copied = [[NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"] stringForType:NSPasteboardTypeString];
+            Check([copied isEqual:[FinderiumDualMode folderURLForSourceWindow:bar.sourceWindow].path],@"Dual copy path used the other pane");
+        }
+    } @finally {
+        FISetAddressNavigationHandlerForTesting(nil);
+        [FinderiumDualMode activatePaneForSourceWindow:host];
+        left.folderURL = oldLeft; right.folderURL = oldRight;
+        CFPreferencesSetAppValue(CFSTR("addressBarEnabled"),kCFBooleanFalse,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        FIApplyPreferences(); Settle();
+        Check(a.hidden && b.hidden && NSHeight(a.frame)==0 && NSHeight(b.frame)==0,@"Disabled dual addresses reserve empty space");
+        [[NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"] releaseGlobally];
+    }
 }
 @interface FITestTabFactory : NSObject
 @property (nonatomic, weak) NSWindow *source;
@@ -291,6 +357,7 @@ int main(void) {
             Check(host.toolbar==originalToolbar,@"Pairing replaced Finder's native toolbar object");
             Check([FinderiumDualMode isBorrowedWindow:second], @"Guest window not marked as borrowed");
             Settle(); FIAttachTabStrip(host); Settle();
+            TestPairAddresses(host,second,left,right);
             for (FITestBrowserContainer *pane in @[left,right])
                 Check(fabs(pane.sidebarSplitViewController.splitViewItems.firstObject.viewController.view.additionalSafeAreaInsets.top-FIGeometry().sidebarTopSpacing)<.01,@"Dual Mode accumulated sidebar top spacing");
             if (alternative) {

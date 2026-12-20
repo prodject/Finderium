@@ -72,6 +72,15 @@ void FIDrawSidebarSurface(NSView *view, NSString *theme);
 BOOL FIFlag(NSString *key, BOOL fallback);
 BOOL FIIsFolderWindow(NSWindow *window);
 NSWindow *_Nullable FIActiveFolderWindow(void);
+NSURL *_Nullable FIWindowFolderURL(NSWindow *window);
+BOOL FINavigateToFolder(NSWindow *source, NSURL *url, void (^completion)(BOOL));
+static inline CGFloat FIAddressBarHeight(void) { return FIFlag(@"addressBarEnabled",NO) ? 40 : 0; }
+
+@interface FinderiumAddressBar : NSView <NSTextFieldDelegate>
+- (instancetype)initWithHostWindow:(NSWindow *)window;
+- (void)refresh;
+@property (nonatomic, weak) NSWindow *sourceWindow;
+@end
 
 @interface FinderiumTabStrip : NSView
 - (instancetype)initWithHostWindow:(NSWindow *)window;
@@ -92,6 +101,8 @@ FinderiumTabStrip *_Nullable FIWindowTabStrip(NSWindow *window);
 @interface FinderiumDualMode : NSObject
 + (BOOL)isDualForWindow:(NSWindow *)window;
 + (NSView *)browserRootForWindow:(NSWindow *)window;
++ (NSURL *_Nullable)folderURLForSourceWindow:(NSWindow *)window;
++ (NSArray<NSString *> *)pairedFolderPathsForWindow:(NSWindow *)window;
 + (NSArray<NSString *> *)pairedTabTitlesForWindow:(NSWindow *)window;
 + (BOOL)isBorrowedWindow:(NSWindow *)window;
 + (BOOL)redirectPresentationForBorrowedWindow:(NSWindow *)window;
@@ -113,6 +124,7 @@ BOOL FIOpenNewTab(NSWindow *window);
 void FIRememberClosedTab(NSWindow *window);
 #ifdef FINDERIUM_CHROME_TESTING
 void FISetReopenHandlerForTesting(void (^_Nullable handler)(NSURL *, void (^)(BOOL)));
+void FISetAddressNavigationHandlerForTesting(void (^_Nullable handler)(NSWindow *, NSURL *, void (^)(BOOL)));
 #endif
 NSString *FIShortcutKeyForEvent(NSEvent *event);
 NSEvent *_Nullable FIHandleKeyEvent(NSEvent *event, NSWindow *window);

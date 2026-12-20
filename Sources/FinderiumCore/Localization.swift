@@ -23,6 +23,8 @@ public enum Localization {
         return language == .english ? pair.0 : pair.1
     }
     private static let strings: [String: (String, String)] = [
+        "Address bar": ("Address bar", "Адресная строка"),
+        "Show the folder path with navigation and copying. Each Dual Mode pane has its own address.": ("Show the folder path with navigation and copying. Each Dual Mode pane has its own address.", "Путь к папке с переходом и копированием. В Dual Mode у каждой панели свой адрес."),
         "Would you like to install the update?": ("Would you like to install the update?", "Хотите установить обновление?"),
         "The update will be downloaded and installed, then the application will restart.": ("The update will be downloaded and installed, then the application will restart.", "Будет выполнена загрузка, установка и перезапуск приложения."),
         "Verifying update…": ("Verifying update…", "Проверка обновления…"),

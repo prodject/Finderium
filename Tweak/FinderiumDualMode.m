@@ -118,12 +118,15 @@ static void FIBrowserInsets(id object, SEL selector, NSEdgeInsets insets) {
 @property (nonatomic) CGFloat originalInlineThickness;
 @property (nonatomic) NSUserInterfaceLayoutDirection originalSplitDirection;
 @property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSURL *folderURL;
 @property (nonatomic) NSEdgeInsets originalInsets;
 @property (nonatomic) BOOL overridesInsets;
 @property (nonatomic, strong) NSView *view;
 @property (nonatomic, strong) NSView *body;
 @property (nonatomic, strong) FinderiumChromeBar *bar;
 @property (nonatomic, strong) NSLayoutConstraint *barHeight;
+@property (nonatomic, strong) FinderiumAddressBar *addressBar;
+@property (nonatomic, strong) NSLayoutConstraint *addressHeight;
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *embeddingConstraints;
 @end
 @implementation FinderiumBorrowedPane
@@ -183,6 +186,25 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     return pair.split ?: window.contentView;
 }
 
++ (NSURL *)folderURLForSourceWindow:(NSWindow *)window {
+    FinderiumDualPair *pair = FIPairForSource(window);
+    if (!pair) return FIWindowFolderURL(window);
+    if (window == pair.second) {
+        pair.right.folderURL = FIWindowFolderURL(window);
+        return pair.right.folderURL;
+    }
+    // Finder binds the focused right container into the host controller.
+    // Preserve the left address while that controller represents the right pane.
+    if (!pair.activeRight) pair.left.folderURL = FIWindowFolderURL(window);
+    return pair.left.folderURL;
+}
++ (NSArray<NSString *> *)pairedFolderPathsForWindow:(NSWindow *)window {
+    FinderiumDualPair *pair = [FIPairs() objectForKey:window];
+    if (!pair) return @[];
+    return @[[self folderURLForSourceWindow:pair.host].absoluteString ?: @"",
+             [self folderURLForSourceWindow:pair.second].absoluteString ?: @""];
+}
+
 + (NSString *)layoutReportForWindow:(NSWindow *)window {
     FinderiumDualPair *pair = [FIPairs() objectForKey:window];
     if (!pair) return @"single";
@@ -232,6 +254,7 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     FinderiumBorrowedPane *pane = [FinderiumBorrowedPane new];
     pane.source = window;
     pane.title = window.title.length ? window.title : @"Finder";
+    pane.folderURL = FIWindowFolderURL(window);
     pane.contentController = content;
     pane.container = container;
     pane.browserView = browser;
@@ -294,17 +317,26 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
     ((FinderiumPaneView *)pane.view).body = pane.body;
     pane.bar = [[FinderiumChromeBar alloc] initWithHostWindow:pane.source];
     pane.bar.translatesAutoresizingMaskIntoConstraints = NO;
+    pane.addressBar = [[FinderiumAddressBar alloc] initWithHostWindow:pane.source];
+    pane.addressBar.translatesAutoresizingMaskIntoConstraints = NO;
+    pane.addressBar.hidden = FIAddressBarHeight() == 0;
     [pane.view addSubview:pane.body];
     [pane.view addSubview:pane.bar];
+    [pane.view addSubview:pane.addressBar];
     pane.barHeight=[pane.bar.heightAnchor constraintEqualToConstant:FIGeometry().toolbarHeight];
+    pane.addressHeight=[pane.addressBar.heightAnchor constraintEqualToConstant:FIAddressBarHeight()];
     [NSLayoutConstraint activateConstraints:@[
         [pane.bar.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
         [pane.bar.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
         [pane.bar.topAnchor constraintEqualToAnchor:pane.view.topAnchor],
         pane.barHeight,
+        [pane.addressBar.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
+        [pane.addressBar.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
+        [pane.addressBar.topAnchor constraintEqualToAnchor:pane.bar.bottomAnchor],
+        pane.addressHeight,
         [pane.body.leadingAnchor constraintEqualToAnchor:pane.view.leadingAnchor],
         [pane.body.trailingAnchor constraintEqualToAnchor:pane.view.trailingAnchor],
-        [pane.body.topAnchor constraintEqualToAnchor:pane.bar.bottomAnchor],
+        [pane.body.topAnchor constraintEqualToAnchor:pane.addressBar.bottomAnchor],
         [pane.body.bottomAnchor constraintEqualToAnchor:pane.view.bottomAnchor]
     ]];
     [NSLayoutConstraint deactivateConstraints:pane.originalConstraints];
@@ -446,6 +478,7 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
 }
 + (void)activatePair:(FinderiumDualPair *)pair right:(BOOL)right focus:(BOOL)focus {
     if (pair.restoring) return;
+    if (!pair.activeRight) pair.left.folderURL = FIWindowFolderURL(pair.host);
     FinderiumBorrowedPane *pane = right ? pair.right : pair.left;
     if (!FISetObject(pair.host.windowController, @"setActiveContainer:", pane.container)) return;
     pair.activeRight = right;
@@ -513,6 +546,11 @@ static FinderiumDualPair *FIPairForSource(NSWindow *window) {
         }
         pair.left.barHeight.constant=FIGeometry().toolbarHeight;
         pair.right.barHeight.constant=FIGeometry().toolbarHeight;
+        for (FinderiumBorrowedPane *pane in @[pair.left,pair.right]) {
+            pane.addressHeight.constant = FIAddressBarHeight();
+            pane.addressBar.hidden = FIAddressBarHeight() == 0;
+            if (!pane.addressBar.hidden) [pane.addressBar refresh];
+        }
         [pair.left.bar refresh];
         [pair.right.bar refresh];
         [pair.split setNeedsLayout:YES];

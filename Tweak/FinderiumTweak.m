@@ -242,7 +242,7 @@ NSWindow *FIActiveFolderWindow(void) {
 
 #pragma mark - Elements
 
-static NSURL *FIFolderURL(NSWindow *window) {
+NSURL *FIWindowFolderURL(NSWindow *window) {
     // Closing a background tab must record that tab, never the focused window.
     // Modern Finder uses a non-file "FilesystemPlaceholder" representedURL.
     // Its controller exposes the actual folder URL used for state restoration.
@@ -273,7 +273,7 @@ void FIRememberClosedTab(NSWindow *window) {
     if (!FIIsFolderWindow(window) || !FIFlag(@"tabsEnabled", YES)) return;
     static char recordedKey;
     if (objc_getAssociatedObject(window, &recordedKey)) return;
-    NSURL *url = FIFolderURL(window);
+    NSURL *url = FIWindowFolderURL(window);
     if (!url || !url.isFileURL) return;
     objc_setAssociatedObject(window, &recordedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSMutableArray<NSURL *> *stack = FIClosedURLs();
@@ -1010,6 +1010,7 @@ static NSBezierPath *FITrafficShoulder(NSRect bounds) {
 @property (nonatomic, strong) FinderiumTabStrip *strip;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBackdrop;
 @property (nonatomic, strong) FinderiumToolbarBackdrop *toolbarBand;
+@property (nonatomic, strong) FinderiumAddressBar *addressBar;
 @property (nonatomic) BOOL originalToolbarClipping;
 @property (nonatomic) BOOL savedToolbarClipping;
 @property (nonatomic, strong) FinderiumTrafficBackdrop *trafficBackdrop;
@@ -1129,6 +1130,8 @@ static void FIRestoreToolbarTopInset(FinderiumWindowChrome *chrome) {
     chrome.insetToolbar=nil;
 }
 static void FIRestoreHeaderGeometry(FinderiumWindowChrome *chrome) {
+    [chrome.addressBar removeFromSuperview];
+    chrome.addressBar = nil;
     for (NSView *sidebar in chrome.sidebarTopInsets.keyEnumerator.allObjects) {
         NSEdgeInsets insets=sidebar.additionalSafeAreaInsets;
         insets.top=[[chrome.sidebarTopInsets objectForKey:sidebar] doubleValue];
@@ -1210,7 +1213,8 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
         if (accessory!=chrome.toolbarSpace && accessory.layoutAttribute==NSLayoutAttributeBottom && !accessory.hidden)
             external+=NSHeight(accessory.view.frame);
     CGFloat nativeHeader=MAX(0,NSHeight(toolbar.superview.bounds)-reserved-external);
-    CGFloat extra=MAX(0,geometry.tabBarHeight+geometry.toolbarHeight-nativeHeader);
+    CGFloat addressHeight = [FinderiumDualMode isDualForWindow:window] ? 0 : FIAddressBarHeight();
+    CGFloat extra=MAX(0,geometry.tabBarHeight+geometry.toolbarHeight+addressHeight-nativeHeader);
     if (!chrome.toolbarSpace) {
         chrome.toolbarSpace=[NSTitlebarAccessoryViewController new];
         chrome.toolbarSpace.layoutAttribute=NSLayoutAttributeBottom;
@@ -1257,6 +1261,18 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     chrome.toolbarBand.frame=FIHeaderContentBounds(window,toolbar.superview,[toolbar.superview convertRect:band fromView:nil]);
     chrome.toolbarBand.autoresizingMask=NSViewWidthSizable | (toolbar.superview.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
     chrome.toolbarBand.needsDisplay=YES;
+    if (addressHeight > 0) {
+        if (!chrome.addressBar) chrome.addressBar = [[FinderiumAddressBar alloc] initWithHostWindow:window];
+        if (chrome.addressBar.superview != toolbar.superview)
+            [toolbar.superview addSubview:chrome.addressBar positioned:NSWindowAbove relativeTo:toolbar];
+        NSRect row = NSMakeRect(NSMinX(header),NSMinY(band)-addressHeight,NSWidth(header),addressHeight);
+        chrome.addressBar.frame = FIHeaderContentBounds(window,toolbar.superview,[toolbar.superview convertRect:row fromView:nil]);
+        [chrome.addressBar refresh];
+        [chrome.addressBar setNeedsLayout:YES];
+    } else {
+        [chrome.addressBar removeFromSuperview];
+        chrome.addressBar = nil;
+    }
     NSRect backdrop=chrome.toolbarBackdrop.frame;
     backdrop.origin.y=toolbar.bounds.origin.y;
     backdrop.size.height=NSHeight(toolbar.bounds);

@@ -44,6 +44,13 @@ static void FIRefreshChromeForTest(NSWindow *window) {
 @implementation FITestBrowserWindow
 @end
 
+@interface FIAddressBrowserController : NSWindowController
+@property (nonatomic, copy) NSURL *folderURL;
+@end
+@implementation FIAddressBrowserController
+- (NSURL *)restorableStateRepresentedURL { return self.folderURL; }
+@end
+
 @interface FITestWindowController : NSWindowController
 @property (nonatomic) NSUInteger factoryCalls;
 @end
@@ -181,6 +188,80 @@ static NSPoint ToolbarBackgroundPoint(NSWindow *window, CGFloat x) {
 }
 static FinderiumTabStrip *Strip(NSWindow *window) {
     return FIWindowTabStrip(window);
+}
+
+static void TestAddressBar(NSWindow *host) {
+    NSWindowController *originalController = host.windowController;
+    NSURL *originalURL = host.representedURL;
+    NSRect originalFrame = host.frame;
+    FIAddressBrowserController *controller = [[FIAddressBrowserController alloc] initWithWindow:host];
+    controller.folderURL = [NSURL fileURLWithPath:@"/tmp/Folder A's $data"];
+    host.representedURL = [NSURL URLWithString:@"FilesystemPlaceholder"];
+    __block NSURL *requested = nil;
+    FISetAddressNavigationHandlerForTesting(^(NSWindow *source, NSURL *url, void (^done)(BOOL)) {
+        Check(source == host, @"Address navigation targeted another window");
+        requested = url;
+        controller.folderURL = url;
+        done(YES);
+    });
+    @try {
+        for (NSUInteger attempt=0; attempt<3; attempt++) {
+            SetFlag(@"addressBarEnabled",YES);
+            FIApplyPreferences(); Settle(); FIAttachTabStrip(host); Settle();
+            FinderiumAddressBar *bar = (FinderiumAddressBar *)Find(host.contentView.superview,@"FinderiumAddressBar");
+            Check(bar && NSHeight(bar.frame)==40,@"Address row missing or wrong height");
+            NSGlassEffectView *surface = [bar valueForKey:@"surface"];
+            Check(NSHeight(surface.frame)==30 && NSMinX(surface.frame)==8 && NSMinY(surface.frame)==5 &&
+                NSMaxX(surface.frame)==NSWidth(bar.bounds)-8 && surface.cornerRadius==11,@"Address field geometry differs from specification");
+            NSTextField *field = [bar valueForKey:@"field"];
+            Check(field.font.pointSize==13 && field.isEditable,@"Address field is not editable at 13pt");
+            Check([field.stringValue isEqualToString:controller.folderURL.path],@"Address used the Finder placeholder URL");
+            NSRect row = [bar convertRect:bar.bounds toView:nil];
+            NSSplitViewController *split = (NSSplitViewController *)host.contentViewController;
+            NSView *sidebar = split.splitViewItems.firstObject.viewController.view;
+            NSRect side = [sidebar convertRect:sidebar.bounds toView:nil];
+            Check(NSMinX(row)>=NSMaxX(side)-1,@"Single-pane address covers the sidebar");
+            Check(fabs(NSMinY(row)-NSMaxY(host.contentLayoutRect))<1,@"Address row overlaps the folder's working area");
+            Check(NSEqualRects(host.frame,originalFrame),@"Enabling the address bar resized the window");
+            NSButton *button = [bar valueForKey:@"pathButton"];
+            [button performClick:nil];
+            NSString *copied = [[NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"] stringForType:NSPasteboardTypeString];
+            Check([copied isEqualToString:controller.folderURL.path],@"Copy path changed quotes or shell characters");
+            field.stringValue = @"../Folder B's $(data)";
+            [field sendAction:field.action to:field.target];
+            Check([requested.path isEqualToString:@"/tmp/Folder B's $(data)"],@"Relative address navigation changed its path");
+            [host makeFirstResponder:field];
+            NSTextView *editor = (NSTextView *)field.currentEditor;
+            Check(editor != nil,@"Address field cannot receive keyboard focus");
+            editor.string = @"Unfinished edit";
+            controller.folderURL = [NSURL fileURLWithPath:@"/tmp/Externally navigated"];
+            [bar refresh];
+            Check([editor.string isEqualToString:@"Unfinished edit"],@"Refresh overwrote an unfinished address edit");
+            [host makeFirstResponder:nil];
+            [bar refresh];
+            Check([field.stringValue isEqualToString:controller.folderURL.path],@"Address did not follow external navigation");
+            requested = nil;
+            field.stringValue = @"https://example.com";
+            [field sendAction:field.action to:field.target];
+            Check(requested == nil,@"Address opened a non-file URL");
+            controller.folderURL = nil;
+            [bar refresh];
+            Check(!field.isEditable && !button.isEnabled,@"Virtual Finder location exposes a fabricated filesystem path");
+            controller.folderURL = [NSURL fileURLWithPath:@"/tmp/Folder A's $data"];
+            SetFlag(@"addressBarEnabled",NO);
+            FIApplyPreferences(); Settle();
+            Check(Find(host.contentView.superview,@"FinderiumAddressBar")==nil,@"Address row survived disable");
+        }
+        NSLog(@"PASS: address geometry, real folder URL, copy, navigation, editing preservation, virtual locations and reversible enable/disable");
+    } @finally {
+        [host makeFirstResponder:nil];
+        FISetAddressNavigationHandlerForTesting(nil);
+        SetFlag(@"addressBarEnabled",NO);
+        host.windowController = originalController;
+        host.representedURL = originalURL;
+        FIAttachTabStrip(host); Settle();
+        [[NSPasteboard pasteboardWithName:@"com.finderium.chrome-tests.address"] releaseGlobally];
+    }
 }
 
 static void TestIdlePolling(NSWindow *host) {
@@ -991,7 +1072,8 @@ int main(int argc, const char *argv[]) {
             @catch (NSException *exception) { NSLog(@"Toolbar icon test failed: %@",exception.reason); return 1; }
         }
         BOOL idleOnly = argc > 1 && [@(argv[1]) isEqualToString:@"--idle-only"];
-        NSString *output = argc > 1 && !idleOnly ? @(argv[1]) : NSTemporaryDirectory();
+        BOOL addressOnly = argc > 1 && [@(argv[1]) isEqualToString:@"--address-only"];
+        NSString *output = argc > 1 && !idleOnly && !addressOnly ? @(argv[1]) : NSTemporaryDirectory();
         [[NSFileManager defaultManager] createDirectoryAtPath:output withIntermediateDirectories:YES attributes:nil error:NULL];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NSToolbar Configuration FinderiumRegression.SharedBrowser"];
         SetFlag(@"toolbarTintEnabled",NO);
@@ -1040,6 +1122,9 @@ int main(int argc, const char *argv[]) {
             NSWindow *host = windows[0];
             [host makeKeyAndOrderFront:nil];
             [app activateIgnoringOtherApps:YES];
+            FIAttachTabStrip(host); Settle();
+            TestAddressBar(host);
+            if (addressOnly) return 0;
             for (NSUInteger i = 1; i < windows.count; i++) [host.tabGroup addWindow:windows[i]];
             host.tabGroup.selectedWindow = host;
             VerifyGeometry(host);

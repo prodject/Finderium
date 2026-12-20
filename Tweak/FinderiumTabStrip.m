@@ -481,10 +481,15 @@ static NSColor *FISelectedTabText(NSWindow *window) {
         host.toolbar.itemIdentifiers ?: @[],
         @((host.tabGroup.selectedWindow ?: host).windowNumber)
     ]];
+    BOOL showsAddress = FIAddressBarHeight() > 0;
     for (NSWindow *window in [self tabWindows]) {
         [state addObject:@[@(window.windowNumber), window.title ?: @"",
             window.representedURL.absoluteString ?: @"",
             [FinderiumDualMode pairedTabTitlesForWindow:window]]];
+        if (showsAddress) {
+            [state addObject:[FinderiumDualMode folderURLForSourceWindow:window].absoluteString ?: @""];
+            [state addObject:[FinderiumDualMode pairedFolderPathsForWindow:window]];
+        }
     }
     return state;
 }

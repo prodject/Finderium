@@ -126,6 +126,7 @@ public enum FinderiumDefaults {
     public static let cutPaste = "cutPasteEnabled"
     public static let chromeDigits = "chromeDigitsEnabled"
     public static let compactTabs = "compactTabs"
+    public static let addressBar = "addressBarEnabled"
     public static let hideNativeTabBar = "hideNativeTabBar"
 
     public static func defaults() -> UserDefaults {
@@ -161,6 +162,7 @@ public enum FinderiumDefaults {
             cutPaste: true,
             chromeDigits: false,
             compactTabs: false,
+            addressBar: false,
             hideNativeTabBar: true
         ])
     }
