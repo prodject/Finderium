@@ -209,8 +209,12 @@ final class MenuController: NSObject, NSApplicationDelegate {
     }
 }
 
-let app = NSApplication.shared
-let controller = MenuController()
-app.setActivationPolicy(.accessory)
-app.delegate = controller
-app.run()
+MainActor.assumeIsolated {
+    if !UpdateProgressMonitor.runIfRequested() {
+        let app = NSApplication.shared
+        let controller = MenuController()
+        app.setActivationPolicy(.accessory)
+        app.delegate = controller
+        withExtendedLifetime(controller) { app.run() }
+    }
+}

@@ -48,7 +48,7 @@ struct UpdateConfirmationTests {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         var prompts = 0
-        let later = AppUpdater(session: session) { version in
+        let later = AppUpdater(session: session, showsProgress: false) { version in
             precondition(version == "9.0.0")
             prompts += 1
             precondition(UpdateProtocol.downloads == 0)
@@ -61,7 +61,7 @@ struct UpdateConfirmationTests {
         later.check(); await wait(later)
         precondition(prompts == 2 && UpdateProtocol.downloads == 0)
 
-        let install = AppUpdater(session: session) { _ in
+        let install = AppUpdater(session: session, showsProgress: false) { _ in
             precondition(UpdateProtocol.downloads == 0)
             return true
         }
@@ -70,7 +70,7 @@ struct UpdateConfirmationTests {
         precondition(install.message == "Update failed") // fixture intentionally cancels download
 
         UpdateProtocol.tag = "Release-1.34.1"
-        let current = AppUpdater(session: session) { _ in fatalError("Prompted for installed version") }
+        let current = AppUpdater(session: session, showsProgress: false) { _ in fatalError("Prompted for installed version") }
         current.check(); await wait(current)
         precondition(current.message == "Finderium is up to date.")
         precondition(UpdateProtocol.downloads == 1)

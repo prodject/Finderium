@@ -23,6 +23,19 @@ public enum Localization {
         return language == .english ? pair.0 : pair.1
     }
     private static let strings: [String: (String, String)] = [
+        "Would you like to install the update?": ("Would you like to install the update?", "Хотите установить обновление?"),
+        "The update will be downloaded and installed, then the application will restart.": ("The update will be downloaded and installed, then the application will restart.", "Будет выполнена загрузка, установка и перезапуск приложения."),
+        "Verifying update…": ("Verifying update…", "Проверка обновления…"),
+        "Opening update disk image…": ("Opening update disk image…", "Подключение образа обновления…"),
+        "Preparing update…": ("Preparing update…", "Подготовка обновления…"),
+        "Verifying application…": ("Verifying application…", "Проверка приложения…"),
+        "Waiting for Finderium to stop…": ("Waiting for Finderium to stop…", "Ожидание остановки Finderium…"),
+        "Restarting Finderium…": ("Restarting Finderium…", "Перезапуск Finderium…"),
+        "Update installed.": ("Update installed.", "Обновление установлено."),
+        "Update cancelled.": ("Update cancelled.", "Обновление отменено."),
+        "See ~/Library/Logs/Finderium-update.log for details.": ("See ~/Library/Logs/Finderium-update.log for details.", "Подробности: ~/Library/Logs/Finderium-update.log"),
+        "Cancel": ("Cancel", "Отмена"),
+        "Close": ("Close", "Закрыть"),
         "A new version of Finderium %@ is available.": ("A new version of Finderium %@ is available.", "Обнаружена новая версия Finderium %@."),
         "Would you like to install the update? Finderium will download it, replace the application, and restart.": ("Would you like to install the update? Finderium will download it, replace the application, and restart.", "Желаете установить обновление? Finderium скачает его, заменит приложение и запустится снова."),
         "Install update": ("Install update", "Установить обновление"),
