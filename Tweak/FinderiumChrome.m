@@ -84,6 +84,19 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
 @property (nonatomic, strong) NSButton *pathButton;
 @property (nonatomic, copy) NSURL *folderURL;
 @property (nonatomic) BOOL navigating;
+@property (nonatomic) BOOL editing;
+@property (nonatomic, strong) NSMutableArray<NSButton *> *crumbs;
+@property (nonatomic, strong) NSButton *overflowButton;
+- (void)beginEditing;
+- (void)navigateToURL:(NSURL *)url;
+- (void)layoutBreadcrumbs;
+@end
+
+@interface FinderiumAddressCrumb : NSButton
+@property (nonatomic, copy) NSURL *folderURL;
+@end
+@implementation FinderiumAddressCrumb
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor]; }
 @end
 
 @implementation FinderiumAddressBar
@@ -110,6 +123,13 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
     self.field.target = self;
     self.field.action = @selector(navigate:);
     [self addSubview:self.field];
+    self.crumbs = [NSMutableArray array];
+    self.overflowButton = [NSButton buttonWithTitle:@"…" target:self action:@selector(showAncestors:)];
+    self.overflowButton.bordered = NO;
+    self.overflowButton.font = self.field.font;
+    self.overflowButton.hidden = YES;
+    self.overflowButton.toolTip = FIText(@"Parent folders",@"Родительские папки");
+    [self addSubview:self.overflowButton];
     self.pathButton = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:nil]
         target:self action:@selector(copyPath:)];
     self.pathButton.bordered = NO;
@@ -124,12 +144,98 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
     self.icon.frame = NSMakeRect(18,12,16,16);
     self.pathButton.frame = NSMakeRect(MAX(8,NSWidth(self.bounds)-38),8,26,24);
     self.field.frame = FICenteredLabelFrame(self.field,42,20,MAX(0,NSWidth(self.bounds)-84));
+    [self layoutBreadcrumbs];
+}
+- (void)layoutBreadcrumbs {
+    BOOL browsing = !self.editing && self.folderURL.isFileURL;
+    self.field.hidden = browsing;
+    CGFloat available = MAX(0,NSWidth(self.bounds)-84), total = 0;
+    for (NSButton *button in self.crumbs) total += button.intrinsicContentSize.width+10;
+    BOOL overflow = browsing && total > available;
+    self.overflowButton.hidden = !overflow;
+    self.overflowButton.enabled = !self.navigating;
+    self.overflowButton.frame = NSMakeRect(42,7,MIN(24,available),26);
+    CGFloat remaining = MAX(0,available-(overflow ? 26 : 0));
+    NSInteger start = self.crumbs.count-1;
+    CGFloat used = 0;
+    for (NSInteger i=self.crumbs.count-1; i>=0; i--) {
+        CGFloat width = self.crumbs[i].intrinsicContentSize.width+10;
+        if (i<((NSInteger)self.crumbs.count-1) && used+width>remaining) break;
+        start=i; used+=width;
+    }
+    CGFloat x=42+(overflow ? 26 : 0);
+    for (NSUInteger i=0; i<self.crumbs.count; i++) {
+        NSButton *button=self.crumbs[i];
+        button.hidden = !browsing || (overflow && (NSInteger)i<start);
+        button.enabled = !self.navigating;
+        if (button.hidden) continue;
+        CGFloat width=MIN(button.intrinsicContentSize.width+10,MAX(0,42+available-x));
+        button.frame=NSMakeRect(x,7,width,26);
+        x+=width;
+    }
+}
+- (void)beginEditing {
+    if (self.navigating || self.editing) return;
+    self.editing=YES;
+    [self layoutBreadcrumbs];
+    [self.window makeFirstResponder:self.field];
+    [self.field selectText:nil];
+    self.editing=YES;
+    [self layoutBreadcrumbs];
+}
+- (void)mouseDown:(NSEvent *)event { [self beginEditing]; }
+- (void)controlTextDidBeginEditing:(NSNotification *)notification {
+    self.editing=YES; [self layoutBreadcrumbs];
+}
+- (BOOL)control:(NSControl *)control textShouldEndEditing:(NSText *)editor {
+    self.editing=NO;
+    __weak FinderiumAddressBar *weakSelf=self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        FinderiumAddressBar *bar=weakSelf;
+        if (bar && !bar.field.currentEditor) [bar refresh];
+    });
+    return YES;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)notification {
+    self.editing=NO; [self refresh];
+}
+- (void)openCrumb:(FinderiumAddressCrumb *)sender { [self navigateToURL:sender.folderURL]; }
+- (void)openAncestor:(NSMenuItem *)sender { [self navigateToURL:sender.representedObject]; }
+- (void)showAncestors:(id)sender {
+    NSMenu *menu=[NSMenu new];
+    for (FinderiumAddressCrumb *button in self.crumbs) {
+        if (!button.hidden) continue;
+        NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:button.folderURL.path action:@selector(openAncestor:) keyEquivalent:@""];
+        item.target=self; item.representedObject=button.folderURL;
+        [menu addItem:item];
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,0) inView:self.overflowButton];
 }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (void)drawRect:(NSRect)dirtyRect { FIDrawToolbarSurface(self); }
 - (void)refresh {
+    if (!self.field.currentEditor) self.editing=NO;
     NSURL *url = [FinderiumDualMode folderURLForSourceWindow:self.sourceWindow];
+    if (![self.folderURL isEqual:url]) {
+        for (NSButton *button in self.crumbs) [button removeFromSuperview];
+        [self.crumbs removeAllObjects];
+        NSURL *prefix=[NSURL fileURLWithPath:@"/" isDirectory:YES];
+        NSArray<NSString *> *parts=url.path.pathComponents;
+        for (NSUInteger i=0; i<parts.count; i++) {
+            if (i) prefix=[prefix URLByAppendingPathComponent:parts[i] isDirectory:YES];
+            NSString *title=i && i+1<parts.count ? [parts[i] stringByAppendingString:@" /"] : parts[i];
+            FinderiumAddressCrumb *button=[FinderiumAddressCrumb buttonWithTitle:title target:self action:@selector(openCrumb:)];
+            button.folderURL=prefix;
+            button.bordered=NO;
+            button.font=[NSFont systemFontOfSize:13 weight:i+1==parts.count ? NSFontWeightMedium : NSFontWeightRegular];
+            button.lineBreakMode=NSLineBreakByTruncatingMiddle;
+            button.toolTip=prefix.path;
+            [button setAccessibilityLabel:prefix.path];
+            [self.crumbs addObject:button]; [self addSubview:button];
+        }
+    }
     self.folderURL = url;
+    [self layoutBreadcrumbs];
     self.field.editable = !self.navigating;
     self.field.selectable = YES;
     self.pathButton.enabled = self.sourceWindow != nil;
@@ -177,8 +283,14 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
         url = [NSURL fileURLWithPath:path.stringByStandardizingPath isDirectory:YES];
     }
     if (!url.isFileURL || ([text containsString:@"://"] && ![text hasPrefix:@"file://"])) { NSBeep(); return; }
+    [self navigateToURL:url];
+}
+- (void)navigateToURL:(NSURL *)url {
+    if (self.navigating || !url.isFileURL) return;
     [self.window makeFirstResponder:nil];
+    self.editing=NO;
     self.navigating = YES;
+    [self layoutBreadcrumbs];
     self.field.editable = NO;
     __weak FinderiumAddressBar *weakSelf = self;
     BOOL started = FINavigateToFolder(self.sourceWindow,url,^(BOOL success) {

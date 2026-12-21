@@ -215,12 +215,14 @@ static void TestPairAddresses(NSWindow *host, NSWindow *second, FITestBrowserCon
         NSButton *button = [bar valueForKey:@"pathButton"];
         Check(NSWidth(field.frame)>80 && NSMaxX(field.frame)<NSMinX(button.frame),@"Deferred glass layout overlaps address controls");
         NSView *root = host.contentView.superview;
+        [bar mouseDown:[NSEvent new]];
         for (NSView *control in @[field,button]) {
             NSPoint point = [control convertPoint:NSMakePoint(NSMidX(control.bounds),NSMidY(control.bounds)) toView:root.superview];
             NSView *hit = [root hitTest:point];
             Check(hit==control || [hit isDescendantOf:control],@"Dual address input/copy is blocked by the hit hierarchy");
         }
     }
+    [host makeFirstResponder:nil];
     NSRect savedFrame = host.frame;
     __block NSWindow *target = nil;
     FISetAddressNavigationHandlerForTesting(^(NSWindow *source, NSURL *url, void (^done)(BOOL)) {
@@ -231,13 +233,30 @@ static void TestPairAddresses(NSWindow *host, NSWindow *second, FITestBrowserCon
         done(YES);
     });
     @try {
+        for (FinderiumAddressBar *bar in @[a,b]) {
+            NSURL *other = bar==a ? right.folderURL : left.folderURL;
+            NSArray<NSButton *> *crumbs=[bar valueForKey:@"crumbs"];
+            [crumbs.firstObject performClick:nil];
+            Check(target==bar.sourceWindow,@"Breadcrumb navigation targeted another pane");
+            Check([(bar==a ? right.folderURL : left.folderURL) isEqual:other],@"Breadcrumb changed the other pane");
+        }
+        [FinderiumDualMode activatePaneForSourceWindow:host];
+        left.folderURL=oldLeft; right.folderURL=oldRight;
+        [a refresh]; [b refresh];
         left.folderURL = [NSURL fileURLWithPath:[@"/tmp/" stringByAppendingString:[@"long-folder-name/" stringByPaddingToLength:1400 withString:@"long-folder-name/" startingAtIndex:0]]];
+        [a refresh];
         FIAttachTabStrip(host); Settle();
         for (NSNumber *width in @[@1200,@960,@1600]) {
             NSRect frame = host.frame; frame.size.width = width.doubleValue;
             [host setFrame:frame display:YES]; Settle();
             [split setPosition:NSWidth(split.bounds)/2 ofDividerAtIndex:0];
             [host.contentView.superview layoutSubtreeIfNeeded];
+            NSButton *overflow=[a valueForKey:@"overflowButton"];
+            Check(!overflow.hidden,@"Long breadcrumb path has no ancestor overflow menu");
+            for (NSButton *crumb in [a valueForKey:@"crumbs"]) {
+                if (crumb.hidden) continue;
+                Check(NSMinX(crumb.frame)>=42 && NSMaxX(crumb.frame)<=NSWidth(a.bounds)-42+.5,@"Breadcrumb escaped its pane or covered copy");
+            }
             // Simulate Finder trying to reuse its old full-window browser frame.
             left.view.frame = NSMakeRect(-80,0,NSWidth(host.frame)*2,NSHeight(left.view.bounds));
             [host.contentView.superview layoutSubtreeIfNeeded];

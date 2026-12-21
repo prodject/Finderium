@@ -216,6 +216,21 @@ static void TestAddressBar(NSWindow *host) {
             NSTextField *field = [bar valueForKey:@"field"];
             Check(field.font.pointSize==13 && field.isEditable,@"Address field is not editable at 13pt");
             Check(NSWidth(field.frame)>100 && NSMaxX(field.frame)<NSMinX(((NSButton *)[bar valueForKey:@"pathButton"]).frame),@"Deferred glass layout collapsed the address controls");
+            NSArray<NSButton *> *crumbs = [bar valueForKey:@"crumbs"];
+            Check(crumbs.count==3 && field.hidden,@"Folder breadcrumbs missing");
+            [crumbs[1] performClick:nil];
+            Check([requested.path isEqual:@"/tmp"],@"Ancestor click did not navigate to its folder");
+            controller.folderURL = [NSURL fileURLWithPath:@"/tmp/Folder A's $data"];
+            [bar refresh];
+            NSPoint blank = NSMakePoint(NSWidth(bar.bounds)-40,20);
+            NSView *blankHit = [bar hitTest:[bar convertPoint:blank toView:bar.superview]];
+            Check(blankHit==bar,@"Empty address space cannot start editing");
+            [bar mouseDown:[NSEvent new]];
+            Check(!field.hidden && field.currentEditor!=nil,@"Blank click did not open the path editor");
+            [host makeFirstResponder:nil];
+            Settle();
+            Check(field.hidden,@"Leaving an unchanged editor did not restore breadcrumbs");
+            [bar mouseDown:[NSEvent new]];
             NSView *root = host.contentView.superview;
             NSPoint inputPoint = [field convertPoint:NSMakePoint(NSMidX(field.bounds),NSMidY(field.bounds)) toView:root.superview];
             NSView *inputHit = [root hitTest:inputPoint];
@@ -238,6 +253,7 @@ static void TestAddressBar(NSWindow *host) {
             field.stringValue = @"../Folder B's $(data)";
             [field sendAction:field.action to:field.target];
             Check([requested.path isEqualToString:@"/tmp/Folder B's $(data)"],@"Relative address navigation changed its path");
+            [bar mouseDown:[NSEvent new]];
             [host makeFirstResponder:field];
             NSTextView *editor = (NSTextView *)field.currentEditor;
             Check(editor != nil,@"Address field cannot receive keyboard focus");
@@ -248,6 +264,7 @@ static void TestAddressBar(NSWindow *host) {
             [host makeFirstResponder:nil];
             [bar refresh];
             Check([field.stringValue isEqualToString:controller.folderURL.path],@"Address did not follow external navigation");
+            [bar mouseDown:[NSEvent new]];
             [host makeFirstResponder:field];
             ((NSTextView *)field.currentEditor).string = @"/tmp/Typed in the actual field editor";
             Check([bar control:field textView:(NSTextView *)field.currentEditor doCommandBySelector:@selector(insertNewline:)],@"Enter was not handled by the address editor");
