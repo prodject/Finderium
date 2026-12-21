@@ -1,5 +1,6 @@
 #import "FinderiumTweak.h"
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 
 #ifdef FINDERIUM_CHROME_TESTING
 static void (^FIAddressNavigationHandler)(NSWindow *, NSURL *, void (^)(BOOL));
@@ -94,13 +95,53 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
 
 @interface FinderiumAddressCrumb : NSButton
 @property (nonatomic, copy) NSURL *folderURL;
+@property (nonatomic, strong) NSTrackingArea *hoverTracking;
+@property (nonatomic) BOOL hovered;
 @end
 @implementation FinderiumAddressCrumb
+- (void)updateHoverAnimated:(BOOL)animated {
+    self.wantsLayer=YES;
+    self.layer.cornerRadius=6;
+    NSColor *color=[NSColor.controlAccentColor colorWithAlphaComponent:self.hovered && self.enabled ? .14 : 0];
+    CGColorRef previous=((CALayer *)self.layer.presentationLayer).backgroundColor ?: self.layer.backgroundColor;
+    if (animated && previous && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"backgroundColor"];
+        fade.fromValue=(__bridge id)previous;
+        fade.toValue=(__bridge id)color.CGColor;
+        fade.duration=.14;
+        fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [self.layer addAnimation:fade forKey:@"FinderiumBreadcrumbHover"];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.layer.backgroundColor=color.CGColor;
+    [CATransaction commit];
+    self.needsDisplay=YES;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.hoverTracking) [self removeTrackingArea:self.hoverTracking];
+    self.hoverTracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+        owner:self userInfo:nil];
+    [self addTrackingArea:self.hoverTracking];
+    self.hovered=self.window.isKeyWindow && !self.hidden && NSMouseInRect(
+        [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil],self.bounds,self.isFlipped);
+    [self updateHoverAnimated:NO];
+}
+- (void)mouseEntered:(NSEvent *)event { self.hovered=YES; [self updateHoverAnimated:YES]; }
+- (void)mouseExited:(NSEvent *)event { self.hovered=NO; [self updateHoverAnimated:YES]; }
+- (void)viewDidChangeEffectiveAppearance { [super viewDidChangeEffectiveAppearance]; [self updateHoverAnimated:NO]; }
+
 // Match a continuous path: native button cells add horizontal title padding.
 - (NSSize)intrinsicContentSize {
     return NSMakeSize(ceil([self.title sizeWithAttributes:@{NSFontAttributeName:self.font}].width),26);
 }
 - (void)drawRect:(NSRect)dirtyRect {
+    if (self.highlighted && self.enabled) {
+        [[NSColor.controlAccentColor colorWithAlphaComponent:.22] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+    }
     NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];
     paragraph.lineBreakMode=NSLineBreakByTruncatingMiddle;
     NSColor *color=self.enabled ? (self.highlighted ? NSColor.controlAccentColor : NSColor.labelColor) : NSColor.disabledControlTextColor;
