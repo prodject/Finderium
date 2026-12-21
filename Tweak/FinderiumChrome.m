@@ -96,6 +96,20 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
 @property (nonatomic, copy) NSURL *folderURL;
 @end
 @implementation FinderiumAddressCrumb
+// Match a continuous path: native button cells add horizontal title padding.
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(ceil([self.title sizeWithAttributes:@{NSFontAttributeName:self.font}].width),26);
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];
+    paragraph.lineBreakMode=NSLineBreakByTruncatingMiddle;
+    NSColor *color=self.enabled ? (self.highlighted ? NSColor.controlAccentColor : NSColor.labelColor) : NSColor.disabledControlTextColor;
+    NSDictionary *attributes=@{NSFontAttributeName:self.font, NSForegroundColorAttributeName:color,
+        NSParagraphStyleAttributeName:paragraph};
+    CGFloat height=ceil([self.title sizeWithAttributes:attributes].height);
+    [self.title drawInRect:NSMakeRect(0,floor((NSHeight(self.bounds)-height)/2),NSWidth(self.bounds),height)
+        withAttributes:attributes];
+}
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor]; }
 @end
 
@@ -150,7 +164,7 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
     BOOL browsing = !self.editing && self.folderURL.isFileURL;
     self.field.hidden = browsing;
     CGFloat available = MAX(0,NSWidth(self.bounds)-84), total = 0;
-    for (NSButton *button in self.crumbs) total += button.intrinsicContentSize.width+10;
+    for (NSButton *button in self.crumbs) total += button.intrinsicContentSize.width;
     BOOL overflow = browsing && total > available;
     self.overflowButton.hidden = !overflow;
     self.overflowButton.enabled = !self.navigating;
@@ -159,7 +173,7 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
     NSInteger start = self.crumbs.count-1;
     CGFloat used = 0;
     for (NSInteger i=self.crumbs.count-1; i>=0; i--) {
-        CGFloat width = self.crumbs[i].intrinsicContentSize.width+10;
+        CGFloat width = self.crumbs[i].intrinsicContentSize.width;
         if (i<((NSInteger)self.crumbs.count-1) && used+width>remaining) break;
         start=i; used+=width;
     }
@@ -169,7 +183,7 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
         button.hidden = !browsing || (overflow && (NSInteger)i<start);
         button.enabled = !self.navigating;
         if (button.hidden) continue;
-        CGFloat width=MIN(button.intrinsicContentSize.width+10,MAX(0,42+available-x));
+        CGFloat width=MIN(button.intrinsicContentSize.width,MAX(0,42+available-x));
         button.frame=NSMakeRect(x,7,width,26);
         x+=width;
     }
@@ -223,7 +237,7 @@ static void FIResolveAddressFolder(NSWindow *source, void (^completion)(NSURL *)
         NSArray<NSString *> *parts=url.path.pathComponents;
         for (NSUInteger i=0; i<parts.count; i++) {
             if (i) prefix=[prefix URLByAppendingPathComponent:parts[i] isDirectory:YES];
-            NSString *title=i && i+1<parts.count ? [parts[i] stringByAppendingString:@" /"] : parts[i];
+            NSString *title=i && i+1<parts.count ? [parts[i] stringByAppendingString:@"/"] : parts[i];
             FinderiumAddressCrumb *button=[FinderiumAddressCrumb buttonWithTitle:title target:self action:@selector(openCrumb:)];
             button.folderURL=prefix;
             button.bordered=NO;
