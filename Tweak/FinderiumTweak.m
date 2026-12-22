@@ -1090,7 +1090,7 @@ static void FIUpdateDualToolbarPresentation(void) {
             chrome.folderTitle.hidden=YES;
             chrome.sidebarContour.hidden=YES;
         } else chrome.sidebarContour.hidden=NO;
-        if (chrome.attached && !dual && chrome.sidebarContour.superview && FIFlag(@"tabsEnabled",YES)) {
+        if (chrome.attached && !dual && selected && chrome.sidebarContour.superview && FIFlag(@"tabsEnabled",YES)) {
             // Keep the native rounded thumb below the sidebar's curved shoulder.
             // Inset only the scroller track, leaving sidebar rows and scrolling
             // geometry intact. Window coordinates account for full-height sidebars.
@@ -2135,6 +2135,14 @@ static void FIInstall(void) {
             NSView *view = note.object;
             NSWindow *window = view.window;
             if (!window.isVisible || !FIFlag(@"tabsEnabled",YES)) return;
+            // Our own layout changes clip bounds too. Feeding those back into
+            // the poller keeps rebuilding the same window after each new tab.
+            FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
+            static char boundsKey;
+            NSValue *previous=objc_getAssociatedObject(view,&boundsKey);
+            NSRect bounds=view.bounds;
+            objc_setAssociatedObject(view,&boundsKey,[NSValue valueWithRect:bounds],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (chrome.updating || (previous && NSEqualPoints(previous.rectValue.origin,bounds.origin))) return;
             NSView *root = [FinderiumDualMode browserRootForWindow:window];
             if ([view isDescendantOf:root]) [FIWindowTabStrip(window) invalidateContent];
         }];

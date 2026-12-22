@@ -447,7 +447,9 @@ static NSColor *FISelectedTabText(NSWindow *window) {
         if (!strip || !host) { [timer invalidate]; return; }
         // Finder has no public notification for every native tab/navigation
         // change. Poll cheap window metadata, not the entire AppKit view tree.
-        if (!host.isVisible || host.isMiniaturized || !FIFlag(@"tabsEnabled", YES)) {
+        if (!host.isVisible || host.isMiniaturized ||
+            (host.tabGroup.selectedWindow && host.tabGroup.selectedWindow != host) ||
+            !FIFlag(@"tabsEnabled", YES)) {
             strip.pollState = nil;
             return;
         }
