@@ -22,10 +22,49 @@ static NSWindow *Window(NSURL *url) {
     window.representedURL=url;
     return window;
 }
+static void Flag(NSString *key, BOOL enabled) {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,enabled?kCFBooleanTrue:kCFBooleanFalse,
+        (__bridge CFStringRef)FIFinderiumPreferencesSuite);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)FIFinderiumPreferencesSuite);
+}
+static void TestSingleWindow(void) {
+    Flag(@"serviceEnabled",YES); Flag(@"tabsEnabled",YES); Flag(@"singleWindowEnabled",NO);
+    NSWindow *host=Window([NSURL fileURLWithPath:@"/tmp"]);
+    NSWindow *old=Window([NSURL fileURLWithPath:@"/Applications"]);
+    NSWindow *disk=Window([NSURL fileURLWithPath:@"/Volumes/Test Disk"]);
+    NSWindow *folder=Window([NSURL fileURLWithPath:@"/Users"]);
+    host.tabbingMode=old.tabbingMode=folder.tabbingMode=NSWindowTabbingModeDisallowed;
+    @try {
+        [old orderFront:nil]; FIHandleWindowPresentation(old);
+        [host makeKeyAndOrderFront:nil]; FIHandleWindowPresentation(host);
+        Flag(@"singleWindowEnabled",YES);
+        FIHandleWindowPresentation(old);
+        Check(![host.tabGroup.windows containsObject:old],@"Enabling single window regrouped an existing window");
+        disk.tabbingMode=NSWindowTabbingModeDisallowed;
+        [disk orderFront:nil]; FIHandleWindowPresentation(disk);
+        Check([host.tabGroup.windows containsObject:disk] && disk.toolbar==nil,@"Toolbar-less disk image was not grouped");
+        FIHandleWindowPresentation(disk);
+        Check(host.tabGroup.windows.count==2,@"Repeated presentation duplicated the disk image tab");
+        [folder orderFront:nil]; FIHandleWindowPresentation(folder);
+        Check([host.tabGroup.windows containsObject:folder] && host.tabGroup.selectedWindow==folder,@"External folder was not selected in the existing window");
+        Flag(@"singleWindowEnabled",NO);
+        NSWindow *separate=Window([NSURL fileURLWithPath:@"/Library"]);
+        separate.tabbingMode=NSWindowTabbingModeDisallowed;
+        [separate orderFront:nil]; FIHandleWindowPresentation(separate);
+        Check(![host.tabGroup.windows containsObject:separate],@"Disabled preference still grouped a folder");
+        [separate close];
+        NSLog(@"PASS: single-window folders and toolbar-less images, repeated presentation, existing windows and disabled preference");
+    } @finally {
+        Flag(@"singleWindowEnabled",NO);
+        for (NSWindow *window in @[folder,disk,old,host]) [window close];
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
+        TestSingleWindow();
         NSWindow *host=Window(nil);
         NSMutableArray *created=[NSMutableArray array];
         __block NSURL *requested=nil;

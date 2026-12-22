@@ -2128,18 +2128,54 @@ static void FISwizzle(Class cls, SEL original, SEL replacement) {
 
 
 
+static const void *FIPresentedWindowKey=&FIPresentedWindowKey;
+static const void *FIPendingPresentationKey=&FIPendingPresentationKey;
+
+void FIHandleWindowPresentation(NSWindow *window) {
+    if (!FIIsFolderWindow(window) || [FinderiumDualMode isBorrowedWindow:window]) return;
+    if (objc_getAssociatedObject(window,FIPresentedWindowKey)) return;
+    objc_setAssociatedObject(window,FIPresentedWindowKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!FIFlag(@"tabsEnabled",YES) || !FIFlag(@"singleWindowEnabled",NO) ||
+        !window.isVisible || window.attachedSheet || window.tabGroup.windows.count>1) return;
+    for (NSWindow *host in NSApp.orderedWindows) {
+        if (host==window || !FIIsFolderWindow(host) || !host.isVisible || host.isMiniaturized ||
+            host.attachedSheet || [FinderiumDualMode isBorrowedWindow:host] ||
+            (host.tabGroup.selectedWindow && host.tabGroup.selectedWindow!=host)) continue;
+        // Explicit native grouping includes toolbar-less mounted disk images.
+        // Existing windows are never regrouped when the preference changes.
+        [host addTabbedWindow:window ordered:NSWindowAbove];
+        host.tabGroup.selectedWindow=window;
+        [window makeKeyAndOrderFront:nil];
+        return;
+    }
+}
+
+static void FIQueueWindowPresentation(NSWindow *window) {
+    if (!FIIsFolderWindow(window) || objc_getAssociatedObject(window,FIPendingPresentationKey)) return;
+    objc_setAssociatedObject(window,FIPendingPresentationKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak NSWindow *weakWindow=window;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow *live=weakWindow;
+        if (!live) return;
+        // Keep the guard during grouping: makeKeyAndOrderFront can call orderFront.
+        FIHandleWindowPresentation(live);
+        FIAttachTabStrip(live);
+        objc_setAssociatedObject(live,FIPendingPresentationKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    });
+}
+
 @implementation NSWindow (Finderium)
 
 - (void)fi_orderFront:(id)sender {
     if ([FinderiumDualMode redirectPresentationForBorrowedWindow:self]) return;
     [self fi_orderFront:sender];
-    dispatch_async(dispatch_get_main_queue(), ^{ FIAttachTabStrip(self); });
+    FIQueueWindowPresentation(self);
 }
 
 - (void)fi_makeKeyAndOrderFront:(id)sender {
     if ([FinderiumDualMode redirectPresentationForBorrowedWindow:self]) return;
     [self fi_makeKeyAndOrderFront:sender];
-    dispatch_async(dispatch_get_main_queue(), ^{ FIAttachTabStrip(self); });
+    FIQueueWindowPresentation(self);
 }
 
 @end
@@ -2175,6 +2211,8 @@ static void FIInstall(void) {
     NSInteger pid = getpid();
     NSLog(@"[Finderium] injected into Finder pid=%ld", (long)pid);
 
+    for (NSWindow *window in NSApp.windows)
+        if (FIIsFolderWindow(window)) objc_setAssociatedObject(window,FIPresentedWindowKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     FISwizzle([NSWindow class], @selector(orderFront:), @selector(fi_orderFront:));
     FISwizzle([NSWindow class], @selector(makeKeyAndOrderFront:), @selector(fi_makeKeyAndOrderFront:));
 
