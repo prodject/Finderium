@@ -736,17 +736,57 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
 @end
 // Additional palette roles are opt-in. Keep exact native properties so switching
 // themes, renderers or stopping the service restores the previous behavior.
+// Hook the actual row class (Finder subclasses can override the AppKit method).
+// The native selected state remains authoritative; no delayed background paint.
+static const void *FISelectionRoleKey=&FISelectionRoleKey;
+static void FIInstallRowSelectionRenderer(NSTableRowView *row) {
+    static NSMutableSet<NSString *> *installed;
+    if (!installed) installed=[NSMutableSet set];
+    Class cls=row.class;
+    NSString *name=NSStringFromClass(cls);
+    if ([installed containsObject:name]) return;
+    SEL selector=@selector(drawSelectionInRect:);
+    Method method=class_getInstanceMethod(cls,selector);
+    if (!method) return;
+    IMP original=method_getImplementation(method);
+    IMP replacement=imp_implementationWithBlock(^(NSTableRowView *live,NSRect dirty) {
+        NSString *role=nil;
+        for (NSView *parent=live.superview; parent; parent=parent.superview)
+            if ([parent isKindOfClass:NSTableView.class]) {
+                role=objc_getAssociatedObject(parent,FISelectionRoleKey); break;
+            }
+        NSString *theme=FIDesign(@"finderDesign");
+        if (role && FIIsFolderWindow(live.window) && FIFlag(@"serviceEnabled",YES) &&
+            !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast && FIPaletteHasRole(theme,role)) {
+            if (!live.isSelected || live.isGroupRowStyle) return;
+            [NSGraphicsContext saveGraphicsState];
+            NSRectClip(dirty);
+            [FIPaletteColor(theme,role) setFill];
+            NSRect rect=NSInsetRect(live.bounds,2,0);
+            [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:6 yRadius:6] fill];
+            [NSGraphicsContext restoreGraphicsState];
+            return;
+        }
+        ((void (*)(id,SEL,NSRect))original)(live,selector,dirty);
+    });
+    class_replaceMethod(cls,selector,replacement,method_getTypeEncoding(method));
+    [installed addObject:name];
+}
+
 static const void *FIDetailedPaletteKey = &FIDetailedPaletteKey;
 static void FIRestoreDetailedPalette(NSWindow *window) {
     NSMapTable<NSView *, NSDictionary *> *saved = objc_getAssociatedObject(window, FIDetailedPaletteKey);
     for (NSView *view in saved) {
         NSDictionary *values = [saved objectForKey:view];
+        objc_setAssociatedObject(view,FISelectionRoleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (values[@"owned"]) { [view removeFromSuperview]; continue; }
         if ([view isKindOfClass:NSTextField.class]) {
             id color = values[@"text"];
             ((NSTextField *)view).textColor = color == NSNull.null ? nil : color;
         } else if ([view isKindOfClass:NSTableRowView.class]) {
             NSTableRowView *row = (NSTableRowView *)view;
+            objc_setAssociatedObject(row,FISelectionRoleKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            row.needsDisplay=YES;
             row.backgroundColor = values[@"background"] == NSNull.null ? nil : values[@"background"];
             row.selectionHighlightStyle = [values[@"selectionStyle"] integerValue];
         }
@@ -788,6 +828,12 @@ static void FIApplyDetailedPalette(NSWindow *window) {
             [view isKindOfClass:NSTextView.class] || [view isKindOfClass:NSSearchField.class]) continue;
         if ([view isKindOfClass:NSTableView.class]) {
             NSTableView *table = (NSTableView *)view;
+            BOOL sidebar=table.style==NSTableViewStyleSourceList;
+            for (NSView *root in sidebars) if ([table isDescendantOf:root]) { sidebar=YES; break; }
+            [saved setObject:@{@"selectionTable":@YES} forKey:table];
+            objc_setAssociatedObject(table,FISelectionRoleKey,
+                sidebar && FIPaletteHasRole(theme,@"Sidebar selection") ? @"Sidebar selection" : @"Selection",
+                OBJC_ASSOCIATION_COPY_NONATOMIC);
             [table enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *row, NSInteger index) {
                 [rowTables setObject:table forKey:row];
                 [views addObject:row];
@@ -804,6 +850,8 @@ static void FIApplyDetailedPalette(NSWindow *window) {
             if (index >= 0 && !row.isGroupRowStyle && !(contrast && row.isSelected)) {
                 [saved setObject:@{@"background":row.backgroundColor ?: NSNull.null,
                     @"selectionStyle":@(row.selectionHighlightStyle)} forKey:row];
+                FIInstallRowSelectionRenderer(row);
+                row.needsDisplay=YES;
                 // Selection belongs to AppKit's selection drawing pass. Never
                 // bake it into a reusable row's persistent background color.
                 if (!sidebar) {

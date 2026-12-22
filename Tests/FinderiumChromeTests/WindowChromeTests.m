@@ -966,6 +966,18 @@ static void TestChromiumPalette(void) {
     NSLog(@"Chromium: palette, four view-mode icons, delayed refresh, native toolbar styles, 80/100/125%% sizes, search and restoration passed");
 }
 
+static NSColor *DrawSelectionColor(NSTableRowView *row) {
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:MAX(1,(NSInteger)ceil(NSWidth(row.bounds))) pixelsHigh:MAX(1,(NSInteger)ceil(NSHeight(row.bounds)))
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    [[NSColor colorWithSRGBRed:.3 green:.3 blue:.3 alpha:1] setFill]; NSRectFill(row.bounds);
+    [row drawSelectionInRect:row.bounds];
+    [NSGraphicsContext restoreGraphicsState];
+    return [[bitmap colorAtX:bitmap.pixelsWide/2 y:bitmap.pixelsHigh/2] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+}
+
 static void TestFrostedLavenderPalette(void) {
     NSDictionary *expected = @{@"Tab strip":@"#D6D6EC",@"Active tab":@"#F5F5FA",@"Inactive tab":@"#CED0E7",
         @"Toolbar":@"#E0E2ED",@"Sidebar":@"#DFE0F2",@"Sidebar bottom":@"#DDD2E9",@"Selection":@"#C4C5D6",
@@ -1007,6 +1019,18 @@ static void TestFrostedLavenderPalette(void) {
         Check([primary.textColor isEqual:NSColor.labelColor] && [secondary.textColor isEqual:NSColor.secondaryLabelColor],@"Theme switch did not restore native text colors");
     }
     [table selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
+        CFPreferencesSetAppValue(CFSTR("finderDesign"),CFSTR("classicLightRU"),(__bridge CFStringRef)FIFinderiumPreferencesSuite);
+        FIApplyPreferences();
+        Check(ColorDifference(DrawSelectionColor(alternate),FIPaletteColor(@"classicLightRU",@"Selection"))<.01,
+            @"First selection draw used the system accent instead of the theme");
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        Check(ColorDifference(DrawSelectionColor(selected),FIPaletteColor(@"classicLightRU",@"Selection"))<.01,
+            @"New selection needs a chrome refresh before displaying the theme");
+        Check(ColorDifference(DrawSelectionColor(alternate),[NSColor colorWithSRGBRed:.3 green:.3 blue:.3 alpha:1])<.02,
+            @"Deselected row still draws a theme selection");
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+    }
     FIRefreshTableSelection(table);
     Check(!selected.isSelected && alternate.isSelected,@"Native selection did not change immediately");
     Check(selected.selectionHighlightStyle==nativeStyle,@"Deselected row retained a custom selection style");
