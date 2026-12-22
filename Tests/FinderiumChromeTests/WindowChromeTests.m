@@ -62,6 +62,9 @@ static void FIRefreshChromeForTest(NSWindow *window) {
 @property (nonatomic, weak) NSWindow *host;
 @property (nonatomic, strong) NSWindow *createdWindow;
 @property (nonatomic) NSUInteger calls;
+@property (nonatomic) NSUInteger intermediateRefreshes;
+@property (nonatomic) BOOL styledBeforePresentation;
+@property (nonatomic) BOOL nativeResetRepaired;
 @end
 @implementation FITestTabCommands
 - (void)nativeNewTab:(id)sender {
@@ -78,6 +81,23 @@ static void FIRefreshChromeForTest(NSWindow *window) {
     toolbar.delegate = self.host.toolbar.delegate;
     toolbar.displayMode = NSToolbarDisplayModeIconOnly;
     self.createdWindow.toolbar = toolbar;
+    FIHandleChromeWindowEventForTesting(self.createdWindow);
+    self.styledBeforePresentation=FIWindowTabStrip(self.createdWindow)!=nil && !self.createdWindow.isVisible;
+    Method refresh=class_getInstanceMethod(FinderiumTabStrip.class,@selector(refresh));
+    Method probe=class_getInstanceMethod(FinderiumTabStrip.class,@selector(fi_countedRefresh));
+    FIIdleProbe=FIWindowTabStrip(self.createdWindow); FIIdleRefreshCount=0;
+    method_exchangeImplementations(refresh,probe);
+    @try {
+        for (NSUInteger i=0;i<8;i++) FIHandleChromeWindowEventForTesting(self.createdWindow);
+        self.intermediateRefreshes=FIIdleRefreshCount;
+        self.createdWindow.toolbarStyle=NSWindowToolbarStyleUnified;
+        self.createdWindow.titleVisibility=NSWindowTitleVisible;
+        FIHandleChromeWindowEventForTesting(self.createdWindow);
+        self.nativeResetRepaired=self.createdWindow.toolbarStyle==NSWindowToolbarStyleExpanded &&
+            self.createdWindow.titleVisibility==NSWindowTitleHidden && FIIdleRefreshCount==1;
+    } @finally {
+        method_exchangeImplementations(refresh,probe); FIIdleProbe=nil;
+    }
     // Reproduce Finder returning an independent window for New Tab. Finderium
     // must join only this newly created window to the originating tab group.
     [self.createdWindow makeKeyAndOrderFront:nil];
@@ -1714,6 +1734,9 @@ int main(int argc, const char *argv[]) {
             FIAttachTabStrip(host);
             [(NSButton *)plus performClick:nil];
             Check(commands.calls == 1, @"Plus did not invoke the native New Tab menu action");
+            Check(commands.styledBeforePresentation,@"Initial styling was postponed until after native presentation");
+            Check(commands.intermediateRefreshes==0,@"Native creation notifications rebuilt the same window repeatedly");
+            Check(commands.nativeResetRepaired,@"Batching left a native titlebar reset visible before presentation");
             Check(controller.factoryCalls == 0, @"Plus called the generic window factory");
             Check(Strip(commands.createdWindow)!=nil && commands.createdWindow.toolbarStyle==NSWindowToolbarStyleExpanded,
                 @"New tab exposed native chrome before Finderium styling completed");
@@ -1733,6 +1756,16 @@ int main(int argc, const char *argv[]) {
             newTab.enabled = NO;
             [(NSButton *)plus performClick:nil];
             Check(commands.calls == 1 && controller.factoryCalls == 0, @"Disabled New Tab command created a window");
+            FIIdleProbe=Strip(host); FIIdleRefreshCount=0;
+            Method recoveryRefresh=class_getInstanceMethod(FinderiumTabStrip.class,@selector(refresh));
+            Method recoveryProbe=class_getInstanceMethod(FinderiumTabStrip.class,@selector(fi_countedRefresh));
+            method_exchangeImplementations(recoveryRefresh,recoveryProbe);
+            @try {
+                FIHandleChromeWindowEventForTesting(host);
+                Check(FIIdleRefreshCount==1,@"Failed native command left normal window notifications batched");
+            } @finally {
+                method_exchangeImplementations(recoveryRefresh,recoveryProbe); FIIdleProbe=nil;
+            }
             SetFlag(@"alternativeAppearanceEnabled",NO);
             FIApplyPreferences(); Settle();
             NSApp.mainMenu = nil;

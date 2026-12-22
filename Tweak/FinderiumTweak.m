@@ -13,6 +13,15 @@ NSString *const FIFinderiumPreferencesSuite = @"com.finderium.shared";
 NSString *const FIStatusPath = @"/tmp/finderium.status";
 #endif
 
+// Scoped to a synchronous native New Tab operation, never an event-loop delay.
+static NSUInteger FINativeTabCreationDepth;
+static NSHashTable<NSWindow *> *FIPendingTabChromeWindows(void) {
+    static NSHashTable *windows;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ windows=[NSHashTable weakObjectsHashTable]; });
+    return windows;
+}
+
 #pragma mark - Finder application icon
 
 void FIUpdateFinderApplicationIcon(NSImage *replacement, BOOL enabled) {
@@ -1124,6 +1133,35 @@ static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
     return windows;
 }
 
+static void FIHandleChromeWindowEvent(NSWindow *window) {
+    if (!FIIsFolderWindow(window)) return;
+    FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
+    if (chrome.updating) return;
+    // Always install initial chrome immediately. Batch only repeated native
+    // notifications once the window is already styled, and repair native resets.
+    if (FINativeTabCreationDepth && chrome.attached && FIFlag(@"tabsEnabled",YES) &&
+        ![FinderiumDualMode isBorrowedWindow:window] &&
+        window.toolbarStyle==NSWindowToolbarStyleExpanded && window.titleVisibility==NSWindowTitleHidden) {
+        [FIPendingTabChromeWindows() addObject:window];
+        FIHideNativeTabBar(window);
+        return;
+    }
+    FIAttachTabStrip(window);
+}
+static void FIFinishNativeTabChrome(void) {
+    if (FINativeTabCreationDepth) return;
+    NSArray<NSWindow *> *pending=FIPendingTabChromeWindows().allObjects;
+    [FIPendingTabChromeWindows() removeAllObjects];
+    for (NSWindow *window in pending) {
+        if (![NSApp.windows containsObject:window] || !window.isVisible || window.isMiniaturized) continue;
+        if (window.tabGroup.selectedWindow && window.tabGroup.selectedWindow!=window) continue;
+        FIAttachTabStrip(window);
+    }
+}
+#ifdef FINDERIUM_CHROME_TESTING
+void FIHandleChromeWindowEventForTesting(NSWindow *window) { FIHandleChromeWindowEvent(window); }
+#endif
+
 static void FIUpdateDualToolbarPresentation(void) {
     static NSMapTable<NSView *, NSNumber *> *originalAlpha;
     static NSMapTable<NSScrollView *, NSValue *> *originalScrollerInsets;
@@ -1719,9 +1757,17 @@ BOOL FIOpenNewTab(NSWindow *window) {
     if (!FIIsFolderWindow(window) || window.attachedSheet || !FIFlag(@"tabsEnabled", YES)) return NO;
     if (!window.isKeyWindow) [window makeKeyAndOrderFront:nil];
     NSSet<NSWindow *> *before = [NSSet setWithArray:NSApp.windows];
-    if (!FIPerformMenuItemKey(@"t")) return NO;
-    FIGroupCreatedTab(window, before, 0);
-    return YES;
+    BOOL opened=NO;
+    FINativeTabCreationDepth++;
+    @try {
+        opened=FIPerformMenuItemKey(@"t");
+        if (opened) FIGroupCreatedTab(window,before,0);
+    } @finally {
+        FINativeTabCreationDepth--;
+        // Complete the remaining work before returning to AppKit's first paint.
+        FIFinishNativeTabChrome();
+    }
+    return opened;
 }
 
 /// Only read the frame hierarchy for diagnostics; never move AppKit's views.
@@ -2006,6 +2052,7 @@ void FIAttachTabStrip(NSWindow *window) {
     FIApplyNativeToolbarIconScale(window);
     [chrome.strip refresh];
     FIUpdateDualToolbarPresentation();
+    [FIPendingTabChromeWindows() removeObject:window];
     chrome.updating = NO;
     // Native titlebar layout is deferred when an accessory's height changes.
     // Complete that pass before aligning the standard window buttons.
@@ -2186,7 +2233,7 @@ static void FIQueueWindowPresentation(NSWindow *window) {
         if (!live) return;
         // Keep the guard during grouping: makeKeyAndOrderFront can call orderFront.
         FIHandleWindowPresentation(live);
-        FIAttachTabStrip(live);
+        FIHandleChromeWindowEvent(live);
         objc_setAssociatedObject(live,FIPendingPresentationKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     });
 }
@@ -2275,12 +2322,12 @@ static void FIInstall(void) {
         }];
     [center addObserverForName:NSSplitViewDidResizeSubviewsNotification object:nil
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            if ([note.object isKindOfClass:NSView.class]) FIAttachTabStrip(((NSView *)note.object).window);
+            if ([note.object isKindOfClass:NSView.class]) FIHandleChromeWindowEvent(((NSView *)note.object).window);
         }];
     for (NSNotificationName name in @[NSWindowDidResizeNotification, NSWindowDidBecomeKeyNotification,
                                      NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification]) {
         [center addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
-                       usingBlock:^(NSNotification *note) { FIAttachTabStrip(note.object); }];
+                       usingBlock:^(NSNotification *note) { FIHandleChromeWindowEvent(note.object); }];
     }
     [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"com.finderium.preferencesChanged"
         object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
@@ -2306,7 +2353,7 @@ static void FIInstall(void) {
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification *note) {
-        for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
+        for (NSWindow *window in NSApp.windows) FIHandleChromeWindowEvent(window);
     }];
 
     FIApplyPreferences();
