@@ -859,6 +859,31 @@ static void TestStockToolbarLayout(NSString *output) {
     NSLog(@"Toolbar: larger default glyphs, leading back/forward and folder title, trailing tools, narrow layout and restoration passed");
 }
 
+static void TestStableToolbarOrigin(NSWindow *window) {
+    NSView *toolbar=FINativeToolbarView(window);
+    Check(toolbar!=nil,@"Toolbar-origin regression fixture has no toolbar");
+    FIAttachTabStrip(window); Settle();
+    Class cls=toolbar.class;
+    SEL setter=@selector(setBoundsOrigin:);
+    Method method=class_getInstanceMethod(cls,setter);
+    IMP original=method_getImplementation(method);
+    __block NSUInteger changes=0;
+    IMP probe=imp_implementationWithBlock(^(NSView *view,NSPoint origin) {
+        if (view==toolbar && !NSEqualPoints(view.bounds.origin,origin)) changes++;
+        ((void (*)(id,SEL,NSPoint))original)(view,setter,origin);
+    });
+    class_replaceMethod(cls,setter,probe,method_getTypeEncoding(method));
+    @try {
+        NSPoint aligned=toolbar.bounds.origin;
+        for (NSUInteger i=0;i<8;i++) { FIAttachTabStrip(window); Settle(); }
+        Check(changes==0,[NSString stringWithFormat:@"Unchanged chrome reset the toolbar origin %lu times",(unsigned long)changes]);
+        Check(NSEqualPoints(toolbar.bounds.origin,aligned),@"Stable toolbar alignment drifted");
+    } @finally {
+        class_replaceMethod(cls,setter,original,method_getTypeEncoding(method));
+        imp_removeBlock(probe);
+    }
+}
+
 static void TestChromiumPalette(void) {
     NSDictionary *expected=@{@"Tab strip":@"#202124",@"Active tab":@"#35363A",@"Inactive tab":@"#202124",@"Tab hover":@"#2D2E31",
         @"Toolbar":@"#35363A",@"Sidebar":@"#292A2D",@"Sidebar selection":@"#414247",@"Content":@"#202124",
@@ -934,6 +959,7 @@ static void TestChromiumPalette(void) {
         Check(viewModes.styleWrites==writes,@"Theme refresh repeatedly rebuilt the native view-mode cell");
         Check(viewModes.selectedSegment==1 && [viewModes imageForSegment:0]==defaultFirstImage,@"First view-mode icon disappeared or the selected mode changed after repeated refresh");
         Check(NSEqualRects(viewModes.frame,nativeModeFrame) && viewModes.superview==nativeModeParent,@"Theme refresh moved or reparented native view-mode controls");
+        TestStableToolbarOrigin(window);
         for (NSNumber *scale in @[@80,@100,@125,@100]) {
             CFPreferencesSetAppValue(CFSTR("toolbarIconScalePercent"),(__bridge CFNumberRef)scale,(__bridge CFStringRef)FIFinderiumPreferencesSuite);
             for (NSInteger refresh=0; refresh<4; refresh++) FIApplyPreferences();
@@ -1649,6 +1675,16 @@ int main(int argc, const char *argv[]) {
             // Pressing a custom tab must select the corresponding native window.
             Check([tabs[1] accessibilityPerformPress], @"Custom tab press was rejected");
             Check(host.tabGroup.selectedWindow == windows[1], @"Custom tab selected the wrong native window");
+            Method refreshMethod=class_getInstanceMethod(FinderiumTabStrip.class,@selector(refresh));
+            Method refreshProbe=class_getInstanceMethod(FinderiumTabStrip.class,@selector(fi_countedRefresh));
+            FIIdleProbe=Strip(windows[1]); FIIdleRefreshCount=0;
+            method_exchangeImplementations(refreshMethod,refreshProbe);
+            @try {
+                Check([tabs[1] accessibilityPerformPress],@"Pressing the selected tab was rejected");
+                Check(FIIdleRefreshCount==0,@"Pressing the selected tab rebuilt its chrome");
+            } @finally {
+                method_exchangeImplementations(refreshMethod,refreshProbe); FIIdleProbe=nil;
+            }
             host.tabGroup.selectedWindow = host;
             FIAttachTabStrip(host);
 
@@ -1679,6 +1715,8 @@ int main(int argc, const char *argv[]) {
             [(NSButton *)plus performClick:nil];
             Check(commands.calls == 1, @"Plus did not invoke the native New Tab menu action");
             Check(controller.factoryCalls == 0, @"Plus called the generic window factory");
+            Check(Strip(commands.createdWindow)!=nil && commands.createdWindow.toolbarStyle==NSWindowToolbarStyleExpanded,
+                @"New tab exposed native chrome before Finderium styling completed");
             Check(host.tabGroup.windows.count == 5 && [host.tabGroup.windows containsObject:commands.createdWindow],
                 @"New tab was not in the host tab group");
             // Regression: a new Finder tab initially uses a full-size unified

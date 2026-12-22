@@ -396,6 +396,7 @@ static NSColor *FISelectedTabText(NSWindow *window) {
     if (!self.window || !host || !self.targetWindow) return NO;
     NSWindowTabGroup *group = host.tabGroup;
     if (![group.windows containsObject:self.targetWindow]) return NO;
+    if (group.selectedWindow==self.targetWindow) return YES;
     group.selectedWindow = self.targetWindow;
     FIAttachTabStrip(self.targetWindow);
     return YES;

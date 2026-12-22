@@ -335,7 +335,8 @@ static NSArray<NSWindow *> *FITabWindows(NSWindow *window) {
 static BOOL FISelectTab(NSWindow *window, NSInteger index) {
     NSArray<NSWindow *> *windows = FITabWindows(window);
     if (index < 0 || index >= (NSInteger)windows.count) return NO;
-    window.tabGroup.selectedWindow = windows[(NSUInteger)index];
+    if (window.tabGroup.selectedWindow!=windows[(NSUInteger)index])
+        window.tabGroup.selectedWindow = windows[(NSUInteger)index];
     return YES;
 }
 
@@ -1236,7 +1237,9 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     NSView *toolbar=chrome.toolbarBackdrop.superview;
     chrome.toolbarBand.hidden=NO;
     if (!chrome.attached || !toolbar) return;
-    FIRestoreToolbarTopInset(chrome);
+    // Keep an already aligned toolbar in place. Restoring its native origin
+    // before applying the same offset dirties AppKit's entire header twice.
+    if (chrome.insetToolbar!=toolbar) FIRestoreToolbarTopInset(chrome);
     FIInterfaceGeometry geometry=FIGeometry();
     BOOL metricsChanged=NO;
     if (!chrome.controlHeightConstraints) chrome.controlHeightConstraints=[NSMapTable weakToStrongObjectsMapTable];
@@ -1258,11 +1261,14 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
                 height.active=YES;
                 [chrome.controlHeightConstraints setObject:height forKey:control];
             }
-            height.constant=geometry.controlHeight;
+            if (fabs(height.constant-geometry.controlHeight)>.01) {
+                height.constant=geometry.controlHeight; metricsChanged=YES;
+            }
             if ([control isKindOfClass:NSSearchField.class]) {
                 NSTextField *field=(NSTextField *)control;
                 if (![chrome.originalToolbarFonts objectForKey:field] && field.font) [chrome.originalToolbarFonts setObject:field.font forKey:field];
-                field.font=[NSFont systemFontOfSize:geometry.searchFontSize];
+                NSFont *font=[NSFont systemFontOfSize:geometry.searchFontSize];
+                if (![field.font isEqual:font]) { field.font=font; metricsChanged=YES; }
             }
             continue; // Native cells own their internal views and Liquid Glass.
         }
@@ -1274,7 +1280,8 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
             NSTextField *title=(NSTextField *)item.view;
             if (![chrome.originalToolbarFonts objectForKey:title] && title.font)
                 [chrome.originalToolbarFonts setObject:title.font forKey:title];
-            title.font=[NSFont systemFontOfSize:geometry.titleFontSize weight:NSFontWeightSemibold];
+            NSFont *font=[NSFont systemFontOfSize:geometry.titleFontSize weight:NSFontWeightSemibold];
+            if (![title.font isEqual:font]) { title.font=font; metricsChanged=YES; }
         }
     }
     // Reserve the difference through AppKit's accessory layout so the content
@@ -1300,20 +1307,33 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
     }
     // This transparent accessory only reserves layout space. AppKit's soft
     // scroll edge would add a dark scrim over the full-height sidebar.
-    if (@available(macOS 26.1, *))
-        chrome.toolbarSpace.preferredScrollEdgeEffectStyle=NSScrollEdgeEffectStyle.hardStyle;
-    metricsChanged |= fabs(NSHeight(chrome.toolbarSpace.view.frame)-extra)>.1;
-    [chrome.toolbarSpace.view setFrameSize:NSMakeSize(NSWidth(window.frame),extra)];
-    chrome.toolbarSpace.fullScreenMinHeight=extra;
-    [window.contentView.superview layoutSubtreeIfNeeded];
-    if (!NSEqualRects(window.frame,outerFrame)) [window setFrame:outerFrame display:NO];
-    [window.contentView.superview layoutSubtreeIfNeeded];
+    if (@available(macOS 26.1, *)) {
+        if (chrome.toolbarSpace.preferredScrollEdgeEffectStyle!=NSScrollEdgeEffectStyle.hardStyle)
+            chrome.toolbarSpace.preferredScrollEdgeEffectStyle=NSScrollEdgeEffectStyle.hardStyle;
+    }
+    NSSize reservation=NSMakeSize(NSWidth(window.frame),extra);
+    if (!NSEqualSizes(chrome.toolbarSpace.view.frame.size,reservation)) {
+        [chrome.toolbarSpace.view setFrameSize:reservation]; metricsChanged=YES;
+    }
+    if (fabs(chrome.toolbarSpace.fullScreenMinHeight-extra)>.01) {
+        chrome.toolbarSpace.fullScreenMinHeight=extra; metricsChanged=YES;
+    }
+    if (metricsChanged) [window.contentView.superview layoutSubtreeIfNeeded];
+    if (!NSEqualRects(window.frame,outerFrame)) {
+        [window setFrame:outerFrame display:NO];
+        [window.contentView.superview layoutSubtreeIfNeeded];
+    }
     ((FinderiumToolbarSpace *)chrome.toolbarSpace.view).nativeToolbar=toolbar;
+    if (chrome.insetToolbar!=toolbar || !chrome.savedToolbarClipping) {
+        chrome.originalToolbarClipping=toolbar.clipsToBounds;
+        chrome.originalToolbarOrigin=toolbar.bounds.origin;
+        chrome.savedToolbarClipping=YES;
+    } else if (!NSEqualPoints(toolbar.bounds.origin,chrome.insetToolbarOrigin)) {
+        // Finder supplied a new native origin (e.g. after changing toolbar mode).
+        chrome.originalToolbarOrigin=toolbar.bounds.origin;
+    }
     chrome.insetToolbar=toolbar;
-    chrome.originalToolbarClipping=toolbar.clipsToBounds;
-    chrome.savedToolbarClipping=YES;
-    toolbar.clipsToBounds=NO;
-    chrome.originalToolbarOrigin=toolbar.bounds.origin;
+    if (toolbar.clipsToBounds) toolbar.clipsToBounds=NO;
     chrome.insetToolbarOrigin=toolbar.bounds.origin;
     NSControl *reference=nil;
     for (NSControl *control in chrome.controlHeightConstraints) {
@@ -1326,8 +1346,8 @@ static void FIApplyToolbarTopInset(NSWindow *window) {
         CGFloat offset=NSMidY(controlRect)-target;
         NSPoint origin=toolbar.bounds.origin;
         origin.y+=toolbar.isFlipped ? -offset : offset;
-        toolbar.boundsOrigin=origin;
-        chrome.insetToolbarOrigin=origin;
+        if (fabs(offset)>.1) toolbar.boundsOrigin=origin;
+        chrome.insetToolbarOrigin=toolbar.bounds.origin;
     }
     if (!chrome.toolbarBand) chrome.toolbarBand=[[FinderiumToolbarBackdrop alloc] initWithFrame:NSZeroRect];
     if (chrome.toolbarBand.superview!=toolbar.superview)
@@ -1434,7 +1454,7 @@ static void FICenterTrafficLights(NSWindow *window, FinderiumWindowChrome *chrom
         NSRect world=[button convertRect:button.bounds toView:nil];
         origin.x=[button.superview convertPoint:NSMakePoint(NSMinX(world)+delta,NSMinY(world)) fromView:nil].x;
         origin.y=axis.y-NSHeight(button.frame)/2;
-        [button setFrameOrigin:origin];
+        if (!NSEqualPoints(button.frame.origin,origin)) [button setFrameOrigin:origin];
     }
 }
 
@@ -1669,6 +1689,9 @@ static void FIGroupCreatedTab(NSWindow *host, NSSet<NSWindow *> *before, NSUInte
         // a separate unified window even when its New Tab command was invoked.
         FIAttachTabStrip(tab);
         NSWindowTabGroup *group = host.tabGroup;
+        // Initial styling is complete. A native New Tab normally already
+        // joined and selected it; avoid repeating presentation/layout.
+        if ([group.windows containsObject:tab] && group.selectedWindow==tab) return;
         if (!group) {
             [host addTabbedWindow:tab ordered:NSWindowAbove];
             group=host.tabGroup;
@@ -1679,7 +1702,7 @@ static void FIGroupCreatedTab(NSWindow *host, NSSet<NSWindow *> *before, NSUInte
             [group insertWindow:tab atIndex:index + 1];
         }
         group.selectedWindow = tab;
-        [tab makeKeyAndOrderFront:nil];
+        if (!tab.isKeyWindow) [tab makeKeyAndOrderFront:nil];
         FIAttachTabStrip(tab);
         return;
     }
@@ -1694,7 +1717,7 @@ static void FIGroupCreatedTab(NSWindow *host, NSSet<NSWindow *> *before, NSUInte
 
 BOOL FIOpenNewTab(NSWindow *window) {
     if (!FIIsFolderWindow(window) || window.attachedSheet || !FIFlag(@"tabsEnabled", YES)) return NO;
-    [window makeKeyAndOrderFront:nil];
+    if (!window.isKeyWindow) [window makeKeyAndOrderFront:nil];
     NSSet<NSWindow *> *before = [NSSet setWithArray:NSApp.windows];
     if (!FIPerformMenuItemKey(@"t")) return NO;
     FIGroupCreatedTab(window, before, 0);
@@ -1740,12 +1763,13 @@ void FIHideNativeTabBar(NSWindow *window) {
         }
         // AppKit requires its native bar when there are multiple tabs. The public
         // accessory API collapses that row without removing it or changing its views.
-        accessory.hidden = YES;
+        if (!accessory.hidden) accessory.hidden = YES;
         if (window.styleMask & NSWindowStyleMaskFullScreen) {
             // Fullscreen can retain a native tab-row reservation even when hidden.
-            accessory.automaticallyAdjustsSize=NO;
-            accessory.fullScreenMinHeight=0;
-            [accessory.view setFrameSize:NSMakeSize(NSWidth(accessory.view.frame),0)];
+            if (accessory.automaticallyAdjustsSize) accessory.automaticallyAdjustsSize=NO;
+            if (accessory.fullScreenMinHeight!=0) accessory.fullScreenMinHeight=0;
+            if (NSHeight(accessory.view.frame)!=0)
+                [accessory.view setFrameSize:NSMakeSize(NSWidth(accessory.view.frame),0)];
         }
         FIHiddenTabBarCount++;
     }
@@ -1817,15 +1841,18 @@ void FIAttachTabStrip(NSWindow *window) {
         [window.contentView.superview addSubview:chrome.strip positioned:NSWindowAbove relativeTo:nil];
         chrome.attached = YES;
     }
-    window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    if (window.titlebarSeparatorStyle!=NSTitlebarSeparatorStyleNone)
+        window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
     // Finder may reset its window configuration after tab changes.
     if (window.toolbarStyle != NSWindowToolbarStyleExpanded) window.toolbarStyle = NSWindowToolbarStyleExpanded;
     if (window.titleVisibility != NSWindowTitleHidden) window.titleVisibility = NSWindowTitleHidden;
     // Paint once after native geometry has settled, rather than restoring and
     // recreating every row decoration twice per layout.
     [window.contentView.superview layoutSubtreeIfNeeded];
-    if (!NSEqualRects(window.frame,originalFrame)) [window setFrame:originalFrame display:NO];
-    [window.contentView.superview layoutSubtreeIfNeeded];
+    if (!NSEqualRects(window.frame,originalFrame)) {
+        [window setFrame:originalFrame display:NO];
+        [window.contentView.superview layoutSubtreeIfNeeded];
+    }
     // Never change styleMask on a live tab. Rebuilding its frame can detach it
     // from the native tab group. Control only the sidebar's documented layout.
     NSMutableArray<NSViewController *> *controllers = [NSMutableArray array];
