@@ -892,7 +892,9 @@ void FIDrawToolbarSurface(NSView *view) {
 // patch. Keep the curve in points so every density and palette shares it.
 static NSBezierPath *FITrafficShoulder(NSRect bounds) {
     CGFloat w=NSWidth(bounds), h=NSHeight(bounds);
-    CGFloat run=MIN(FIGeometry().trafficBlendWidth,MAX(0,w-100));
+    // Toolbar-less disk-image windows have only a narrow traffic-light rail.
+    // Preserve a smooth shoulder there instead of squeezing it to a 2pt cusp.
+    CGFloat run=MIN(FIGeometry().trafficBlendWidth,w*.42);
     NSBezierPath *path=[NSBezierPath bezierPath];
     [path moveToPoint:NSMakePoint(0,0)];
     [path lineToPoint:NSMakePoint(0,h)];

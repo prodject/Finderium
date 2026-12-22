@@ -354,6 +354,26 @@ static void TestIdlePolling(NSWindow *host) {
     }
 }
 
+static void TestDiskImageShoulder(void) {
+    NSWindow *window=[[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(100,100,640,420)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable
+        backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed=NO;
+    NSView *content=window.contentView;
+    [window orderFront:nil]; FIAttachTabStrip(window); Settle();
+    NSView *backdrop=Find(window.contentView.superview,@"FinderiumTrafficBackdrop");
+    Check(backdrop!=nil,@"Disk image traffic backdrop missing");
+    [backdrop layoutSubtreeIfNeeded];
+    NSView *material=backdrop.subviews.firstObject;
+    CAShapeLayer *mask=(CAShapeLayer *)material.layer.mask;
+    CGFloat w=NSWidth(material.bounds),h=NSHeight(material.bounds);
+    Check(mask.path && !CGPathContainsPoint(mask.path,NULL,CGPointMake(w-15,h/2),NO),
+        @"Narrow disk image rail squeezed the shoulder into a vertical cusp");
+    Check(window.contentView==content && window.toolbar==nil,@"Disk image content or toolbar was replaced");
+    SetFlag(@"tabsEnabled",NO); FIAttachTabStrip(window); SetFlag(@"tabsEnabled",YES);
+    [window close];
+}
+
 static void TestIdlePollingFixture(void) {
     NSWindow *host = [[FITestBrowserWindow alloc] initWithContentRect:NSMakeRect(100,100,1000,400)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
@@ -1141,6 +1161,7 @@ int main(int argc, const char *argv[]) {
         NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
         FITestToolbar *delegate = [FITestToolbar new];
         @try {
+            TestDiskImageShoulder();
             TestIdlePollingFixture();
             if (idleOnly) {
                 FIApplyPreferences();
