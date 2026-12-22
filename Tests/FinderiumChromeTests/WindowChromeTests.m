@@ -1397,7 +1397,10 @@ int main(int argc, const char *argv[]) {
                 Check(fabs(pixel.alphaComponent-renderedExpected)<.12,[NSString stringWithFormat:@"Rendered opacity mismatch: %@ glass=%@ slider=%@ actual=%.3f expected=%.3f",design,glass,percent,pixel.alphaComponent,renderedExpected]);
                 if (percent.intValue==100 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
                     NSView *surface=Find(host.contentView,@"FinderiumDesignSurface");
-                    Check(((NSView *)[surface valueForKey:@"glass"]).alphaValue==.5,@"Maximum slider value did not cap blur transparency at 50%");
+                    NSView *blur=[surface valueForKey:@"glass"];
+                    if (FIFlag(@"liquidGlassEnabled",NO))
+                        Check(blur && blur.alphaValue==.5,@"Maximum slider value did not cap blur transparency at 50%");
+                    else Check(blur==nil,@"Disabled blur retained its material allocation");
                 }
                 }
               }

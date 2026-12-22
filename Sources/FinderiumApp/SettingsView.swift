@@ -243,6 +243,8 @@ final class SettingsViewController: NSViewController {
         addSeparator(to: tabs)
         addToggle(L("Включить вкладки Finderium"), key: FinderiumDefaults.tabs, to: tabs)
         addSeparator(to: tabs)
+        addToggle(L("Открывать всё в одном окне"), detail: L("Новые папки и образы дисков открываются вкладками в существующем окне Finderium."), key: FinderiumDefaults.singleWindow, to: tabs)
+        addSeparator(to: tabs)
         addToggle(L("Address bar"), detail: L("Show the folder path with navigation and copying. Each Dual Mode pane has its own address."), key: FinderiumDefaults.addressBar, to: tabs)
         addSeparator(to: tabs)
         addToggle(L("Компактные вкладки"), key: FinderiumDefaults.compactTabs, to: tabs)
@@ -609,6 +611,7 @@ final class SettingsViewController: NSViewController {
             }
         }
         switches[FinderiumDefaults.compactTabs]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
+        switches[FinderiumDefaults.singleWindow]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.addressBar]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.hideNativeTabBar]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)
         switches[FinderiumDefaults.dualMode]?.isEnabled = FinderiumDefaults.flag(FinderiumDefaults.tabs)

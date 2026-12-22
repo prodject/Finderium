@@ -127,6 +127,7 @@ public enum FinderiumDefaults {
     public static let chromeDigits = "chromeDigitsEnabled"
     public static let compactTabs = "compactTabs"
     public static let addressBar = "addressBarEnabled"
+    public static let singleWindow = "singleWindowEnabled"
     public static let hideNativeTabBar = "hideNativeTabBar"
 
     public static func defaults() -> UserDefaults {
@@ -163,6 +164,7 @@ public enum FinderiumDefaults {
             chromeDigits: false,
             compactTabs: false,
             addressBar: false,
+            singleWindow: false,
             hideNativeTabBar: true
         ])
     }
