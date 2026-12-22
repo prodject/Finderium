@@ -425,13 +425,6 @@ void FIDrawSidebarSurface(NSView *view, NSString *theme) {
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.wantsLayer = YES;
-        _glass=[[NSVisualEffectView alloc] initWithFrame:self.bounds];
-        _glass.material=NSVisualEffectMaterialUnderWindowBackground;
-        _glass.blendingMode=NSVisualEffectBlendingModeBehindWindow;
-        _glass.state=NSVisualEffectStateActive;
-        _glass.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
-        _glass.hidden=YES;
-        [self addSubview:_glass];
         _tint = [[FinderiumDesignTint alloc] initWithFrame:self.bounds];
         _tint.wantsLayer = YES;
         _tint.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -441,6 +434,22 @@ void FIDrawSidebarSurface(NSView *view, NSString *theme) {
 }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 - (BOOL)isAccessibilityElement { return NO; }
+// Allocate a compositor backdrop only for the content surface that uses it.
+// Hidden blur views still create AppKit/material state in every tab/window.
+- (void)setGlassEnabled:(BOOL)enabled {
+    if (enabled && !self.glass) {
+        NSVisualEffectView *glass=[[NSVisualEffectView alloc] initWithFrame:self.bounds];
+        glass.material=NSVisualEffectMaterialUnderWindowBackground;
+        glass.blendingMode=NSVisualEffectBlendingModeBehindWindow;
+        glass.state=NSVisualEffectStateActive;
+        glass.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [self addSubview:glass positioned:NSWindowBelow relativeTo:self.tint];
+        self.glass=glass;
+    } else if (!enabled && self.glass) {
+        [self.glass removeFromSuperview];
+        self.glass=nil;
+    }
+}
 - (void)setTheme:(NSString *)theme {
     _theme = [theme copy];
     self.tint.theme = theme;
@@ -701,7 +710,7 @@ static void FIApplyCurrentWindowDesign(NSWindow *window, BOOL enabled) {
         surface.frame = panel;
         surface.autoresizingMask = NSViewNotSizable;
         surface.hidden = NSIsEmptyRect(panel);
-        surface.glass.hidden=!(glass && [role isEqual:@"Content"]);
+        [surface setGlassEnabled:glass && [role isEqual:@"Content"]];
         // The tint and blur must fade together. Otherwise a 100% transparent
         // tint still leaves an almost opaque system material behind the files.
         surface.glass.alphaValue=FITransparentBackground() ? FIBackgroundOpacity() : 1;
@@ -1752,8 +1761,8 @@ void FIAttachTabStrip(NSWindow *window) {
     // Finder may reset its window configuration after tab changes.
     if (window.toolbarStyle != NSWindowToolbarStyleExpanded) window.toolbarStyle = NSWindowToolbarStyleExpanded;
     if (window.titleVisibility != NSWindowTitleHidden) window.titleVisibility = NSWindowTitleHidden;
-    // Keep the existing separate tab and toolbar rows; let AppKit size its controls.
-    FIApplyWindowDesign(window);
+    // Paint once after native geometry has settled, rather than restoring and
+    // recreating every row decoration twice per layout.
     [window.contentView.superview layoutSubtreeIfNeeded];
     if (!NSEqualRects(window.frame,originalFrame)) [window setFrame:originalFrame display:NO];
     [window.contentView.superview layoutSubtreeIfNeeded];

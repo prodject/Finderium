@@ -364,7 +364,16 @@ static void TestIdlePollingFixture(void) {
     AddSidebar(host);
     [host makeKeyAndOrderFront:nil];
     FIAttachTabStrip(host); Settle();
-    @try { TestIdlePolling(host); }
+    @try {
+        NSMutableArray<NSView *> *pending=[NSMutableArray arrayWithObject:host.contentView.superview];
+        while (pending.count) {
+            NSView *view=pending.lastObject; [pending removeLastObject];
+            if ([NSStringFromClass(view.class) isEqual:@"FinderiumDesignSurface"])
+                Check([view valueForKey:@"glass"]==nil,@"Opaque surfaces allocated an unused material backdrop");
+            [pending addObjectsFromArray:view.subviews];
+        }
+        TestIdlePolling(host);
+    }
     @finally {
         SetFlag(@"tabsEnabled",NO);
         FIAttachTabStrip(host);
