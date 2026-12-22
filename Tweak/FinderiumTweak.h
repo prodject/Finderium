@@ -66,6 +66,7 @@ CGFloat FIToolbarIconScale(void);
 NSView *_Nullable FINativeToolbarView(NSWindow *window);
 void FIApplyToolbarIconScale(NSView *root, CGFloat scale);
 void FIApplyPreferences(void);
+void FIRefreshTableSelection(NSTableView *table);
 void FIUpdateFinderApplicationIcon(NSImage *_Nullable replacement, BOOL enabled);
 void FIDrawToolbarSurface(NSView *view);
 void FIDrawSidebarSurface(NSView *view, NSString *theme);

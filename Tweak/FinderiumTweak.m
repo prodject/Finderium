@@ -804,10 +804,9 @@ static void FIApplyDetailedPalette(NSWindow *window) {
             if (index >= 0 && !row.isGroupRowStyle && !(contrast && row.isSelected)) {
                 [saved setObject:@{@"background":row.backgroundColor ?: NSNull.null,
                     @"selectionStyle":@(row.selectionHighlightStyle)} forKey:row];
-                if (row.isSelected) {
-                    row.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
-                    row.backgroundColor = FIPaletteColor(theme,sidebar && FIPaletteHasRole(theme,@"Sidebar selection") ? @"Sidebar selection" : @"Selection");
-                } else if (!sidebar) {
+                // Selection belongs to AppKit's selection drawing pass. Never
+                // bake it into a reusable row's persistent background color.
+                if (!sidebar) {
                     NSString *role = index % 2 ? @"Alternating row" : @"Content";
                       row.backgroundColor = FITransparentBackground() ? NSColor.clearColor :
                           [FIPaletteColor(theme,role) colorWithAlphaComponent:FIBackgroundOpacity()];
@@ -823,6 +822,17 @@ static void FIApplyDetailedPalette(NSWindow *window) {
         }
         [views addObjectsFromArray:view.subviews];
     }
+}
+
+void FIRefreshTableSelection(NSTableView *table) {
+    if (!FIIsFolderWindow(table.window) || !FIFlag(@"serviceEnabled",YES)) return;
+    [table enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *row, NSInteger index) {
+        row.needsDisplay=YES;
+        for (NSView *child in row.subviews)
+            if ([child isKindOfClass:FinderiumFileSeparator.class] ||
+                [NSStringFromClass(child.class) isEqual:@"FinderiumAlternativeFileSeparator"])
+                child.hidden=row.isSelected || index<0 || index>=table.numberOfRows-1 || row.isGroupRowStyle;
+    }];
 }
 
 // Restore the outgoing renderer before the other captures the native state.
@@ -2148,7 +2158,7 @@ static void FIInstall(void) {
         }];
     [center addObserverForName:NSTableViewSelectionDidChangeNotification object:nil
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            if ([note.object isKindOfClass:NSView.class]) FIAttachTabStrip(((NSView *)note.object).window);
+            if ([note.object isKindOfClass:NSTableView.class]) FIRefreshTableSelection(note.object);
         }];
     [center addObserverForName:NSSplitViewDidResizeSubviewsNotification object:nil
         queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {

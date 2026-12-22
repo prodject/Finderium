@@ -918,7 +918,7 @@ static void TestChromiumPalette(void) {
         Check(window.isOpaque && fabs(FIBackgroundOpacity()-1)<.001 && !FITransparentBackground(),@"Chromium was translucent");
         Check(ColorDifference(table.backgroundColor,FIPaletteColor(@"chromium",@"Content"))<.001,@"Chromium content color mismatch");
         if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
-            Check(ColorDifference(selected.backgroundColor,FIPaletteColor(@"chromium",@"Selection"))<.001,@"Chromium file selection color mismatch");
+            Check(ColorDifference(selected.backgroundColor,FIPaletteColor(@"chromium",@"Alternating row"))<.001,@"Selection was baked into the row background");
         Check(search.isBezeled==nativeBezeled && search.isBordered==nativeBordered && search.drawsBackground==nativeDraws &&
             [search.backgroundColor isEqual:nativeSearchBackground],@"Chromium changed managed search properties");
         Check(viewModes.segmentStyle==nativeSegmentStyle && back.isBordered==nativeBackBorder,@"Chromium changed native toolbar bezels or segment style");
@@ -995,8 +995,8 @@ static void TestFrostedLavenderPalette(void) {
         FIApplyPreferences();
         Check([table.selectedRowIndexes containsIndex:1],@"Palette changed the native selection");
         if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast) {
-            Check(selected.selectionHighlightStyle == NSTableViewSelectionHighlightStyleNone,@"Custom selection was not applied");
-            Check(ColorDifference(selected.backgroundColor,FIPaletteColor(@"classicLightRU",@"Selection"))<.001,@"Selection color mismatch");
+            Check(selected.selectionHighlightStyle == nativeStyle,@"Custom selection was not applied");
+            Check(ColorDifference(selected.backgroundColor,FIPaletteColor(@"classicLightRU",@"Alternating row"))<.001,@"Selection was baked into the row background");
             Check(ColorDifference(primary.textColor,FIPaletteColor(@"classicLightRU",@"Primary text"))<.001,@"Primary text color mismatch");
             Check(ColorDifference(secondary.textColor,FIPaletteColor(@"classicLightRU",@"Secondary text"))<.001,@"Secondary text color mismatch");
         }
@@ -1006,6 +1006,10 @@ static void TestFrostedLavenderPalette(void) {
         Check(selected.selectionHighlightStyle == nativeStyle,@"Theme switch did not restore native selection rendering");
         Check([primary.textColor isEqual:NSColor.labelColor] && [secondary.textColor isEqual:NSColor.secondaryLabelColor],@"Theme switch did not restore native text colors");
     }
+    [table selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];
+    FIRefreshTableSelection(table);
+    Check(!selected.isSelected && alternate.isSelected,@"Native selection did not change immediately");
+    Check(selected.selectionHighlightStyle==nativeStyle,@"Deselected row retained a custom selection style");
     SetFlag(@"serviceEnabled",NO); FIApplyPreferences();
     [window close];
     NSLog(@"Frosted Lavender: all 13 colors, both renderers, rows, text, selection and native restoration passed");
