@@ -1,4 +1,5 @@
 #import "FinderiumTweak.h"
+#import "FinderiumDiskImages.h"
 #import <objc/message.h>
 #import "FinderiumAlternativeDesign.h"
 #import <ApplicationServices/ApplicationServices.h>
@@ -241,6 +242,7 @@ BOOL FIIsFolderWindow(NSWindow *window) {
                    [controllerClass containsString:@"BrowserWindowController"];
     if (!browser) return NO;
     if ([windowClass containsString:@"PhotoPicker"]) return NO;
+    if (FIIsDiskImageWindow(window)) return NO;
     return YES;
 }
 
@@ -1134,6 +1136,7 @@ static NSMapTable<NSWindow *, FinderiumWindowChrome *> *FIWindowChromes(void) {
 }
 
 static void FIHandleChromeWindowEvent(NSWindow *window) {
+    if (FIIsDiskImageWindow(window)) { FIPrepareDiskImageWindow(window); return; }
     if (!FIIsFolderWindow(window)) return;
     FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
     if (chrome.updating) return;
@@ -1832,7 +1835,33 @@ static void FIRestoreNativeAccessories(FinderiumWindowChrome *chrome) {
     [chrome.nativeAccessories removeAllObjects];
 }
 
+void FIRestoreDiskImageChrome(NSWindow *window) {
+    FinderiumWindowChrome *chrome=[FIWindowChromes() objectForKey:window];
+    if (!chrome || chrome.updating) return;
+    chrome.updating=YES;
+    FIRestoreToolbarTopInset(chrome);
+    FIRestoreHeaderGeometry(chrome);
+    FIRestoreDetailedPalette(window);
+    FIApplyAlternativeWindowDesign(window,NO);
+    FIApplyCurrentWindowDesign(window,NO);
+    [chrome.strip removeFromSuperview];
+    [chrome.folderTitle removeFromSuperview];
+    [chrome.toolbarBand removeFromSuperview];
+    [chrome.toolbarBackdrop removeFromSuperview];
+    [chrome.trafficBackdrop removeFromSuperview];
+    [chrome.sidebarContour removeFromSuperview];
+    if (chrome.attached) {
+        window.toolbarStyle=chrome.originalToolbarStyle;
+        window.titleVisibility=chrome.originalTitleVisibility;
+        window.titlebarSeparatorStyle=chrome.originalSeparatorStyle;
+    }
+    FIRestoreNativeAccessories(chrome);
+    [FIPendingTabChromeWindows() removeObject:window];
+    [FIWindowChromes() removeObjectForKey:window];
+}
+
 void FIAttachTabStrip(NSWindow *window) {
+    if (FIIsDiskImageWindow(window)) { FIPrepareDiskImageWindow(window); return; }
     if (!FIIsFolderWindow(window)) return;
     FinderiumWindowChrome *chrome = [FIWindowChromes() objectForKey:window];
     if (chrome.updating || chrome.strip.reordering) return;
@@ -2206,6 +2235,9 @@ static const void *FIPresentedWindowKey=&FIPresentedWindowKey;
 static const void *FIPendingPresentationKey=&FIPendingPresentationKey;
 
 void FIHandleWindowPresentation(NSWindow *window) {
+    if (FIIsDiskImageWindow(window)) { FIPrepareDiskImageWindow(window); return; }
+    // Do not merge a not-yet-resolved destination into a regular browser.
+    if (!FIWindowFolderURL(window)) return;
     if (!FIIsFolderWindow(window) || [FinderiumDualMode isBorrowedWindow:window]) return;
     if (objc_getAssociatedObject(window,FIPresentedWindowKey)) return;
     objc_setAssociatedObject(window,FIPresentedWindowKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2215,8 +2247,8 @@ void FIHandleWindowPresentation(NSWindow *window) {
         if (host==window || !FIIsFolderWindow(host) || !host.isVisible || host.isMiniaturized ||
             host.attachedSheet || [FinderiumDualMode isBorrowedWindow:host] ||
             (host.tabGroup.selectedWindow && host.tabGroup.selectedWindow!=host)) continue;
-        // Explicit native grouping includes toolbar-less mounted disk images.
-        // Existing windows are never regrouped when the preference changes.
+        // Only resolved regular folders reach this point. Mounted images remain
+        // standalone, even if they received early chrome before URL resolution.
         [host addTabbedWindow:window ordered:NSWindowAbove];
         host.tabGroup.selectedWindow=window;
         [window makeKeyAndOrderFront:nil];
@@ -2242,13 +2274,17 @@ static void FIQueueWindowPresentation(NSWindow *window) {
 
 - (void)fi_orderFront:(id)sender {
     if ([FinderiumDualMode redirectPresentationForBorrowedWindow:self]) return;
+    NSValue *imageSize=FIFlag(@"serviceEnabled",YES) ? FIPrepareDiskImageWindow(self) : nil;
     [self fi_orderFront:sender];
+    FIFinishDiskImagePresentation(self,imageSize);
     FIQueueWindowPresentation(self);
 }
 
 - (void)fi_makeKeyAndOrderFront:(id)sender {
     if ([FinderiumDualMode redirectPresentationForBorrowedWindow:self]) return;
+    NSValue *imageSize=FIFlag(@"serviceEnabled",YES) ? FIPrepareDiskImageWindow(self) : nil;
     [self fi_makeKeyAndOrderFront:sender];
+    FIFinishDiskImagePresentation(self,imageSize);
     FIQueueWindowPresentation(self);
 }
 
@@ -2275,13 +2311,18 @@ void FIApplyPreferences(void) {
     if (!FIFlag(@"serviceEnabled", YES)) FIRestoreAllToolbarIcons();
     if (!FIFlag(@"dualModeEnabled", YES) || !FIFlag(@"tabsEnabled", YES)) [FinderiumDualMode restoreAll];
     if (!FIFlag(@"cutPasteEnabled", YES)) FIClearCutIntent();
-    for (NSWindow *window in NSApp.windows) FIAttachTabStrip(window);
+    for (NSWindow *window in NSApp.windows) {
+        if (FIFlag(@"serviceEnabled",YES) && FIIsDiskImageWindow(window))
+            FIFinishDiskImagePresentation(window,FIPrepareDiskImageWindow(window));
+        else FIAttachTabStrip(window);
+    }
     FIWriteServiceStatus();
 }
 
 #pragma mark - Install
 
 static void FIInstall(void) {
+    FIObserveDiskImageMounts();
     NSInteger pid = getpid();
     NSLog(@"[Finderium] injected into Finder pid=%ld", (long)pid);
 

@@ -1,4 +1,5 @@
 #import "FinderiumTweak.h"
+#import "FinderiumDiskImages.h"
 
 @interface FIReopenBrowserWindow : NSWindow
 @end
@@ -29,9 +30,10 @@ static void Flag(NSString *key, BOOL enabled) {
 }
 static void TestSingleWindow(void) {
     Flag(@"serviceEnabled",YES); Flag(@"tabsEnabled",YES); Flag(@"singleWindowEnabled",NO);
+    FISetDiskImageClassifierForTesting(^BOOL(NSURL *url) { return [url.path hasPrefix:@"/Volumes/Test Disk"]; });
     NSWindow *host=Window([NSURL fileURLWithPath:@"/tmp"]);
     NSWindow *old=Window([NSURL fileURLWithPath:@"/Applications"]);
-    NSWindow *disk=Window([NSURL fileURLWithPath:@"/Volumes/Test Disk"]);
+    NSWindow *disk=Window([NSURL fileURLWithPath:@"/tmp"]);
     NSWindow *folder=Window([NSURL fileURLWithPath:@"/Users"]);
     host.tabbingMode=old.tabbingMode=folder.tabbingMode=NSWindowTabbingModeDisallowed;
     @try {
@@ -40,11 +42,25 @@ static void TestSingleWindow(void) {
         Flag(@"singleWindowEnabled",YES);
         FIHandleWindowPresentation(old);
         Check(![host.tabGroup.windows containsObject:old],@"Enabling single window regrouped an existing window");
-        disk.tabbingMode=NSWindowTabbingModeDisallowed;
-        [disk orderFront:nil]; FIHandleWindowPresentation(disk);
-        Check([host.tabGroup.windows containsObject:disk] && disk.toolbar==nil,@"Toolbar-less disk image was not grouped");
-        FIHandleWindowPresentation(disk);
-        Check(host.tabGroup.windows.count==2,@"Repeated presentation duplicated the disk image tab");
+        disk.opaque=YES;disk.backgroundColor=NSColor.whiteColor;
+        // Finder can publish the destination only after early chrome attachment.
+        FIAttachTabStrip(disk);
+        Check(FIWindowTabStrip(disk)!=nil,@"Late-destination fixture did not receive early chrome");
+        disk.representedURL=[NSURL fileURLWithPath:@"/Volumes/Test Disk"];
+        Flag(@"clearGlassEnabled",YES);
+        NSRect imageFrame=disk.frame;
+        NSView *imageContent=disk.contentView;
+        for (NSNumber *enabled in @[@YES,@NO]) {
+            Flag(@"singleWindowEnabled",enabled.boolValue);
+            [disk orderFront:nil]; FIHandleWindowPresentation(disk); FIAttachTabStrip(disk);
+            Check(![host.tabGroup.windows containsObject:disk],@"Disk image was grouped with a regular browser");
+            Check(disk.tabbingMode==NSWindowTabbingModeDisallowed,@"Disk image allowed native automatic tabbing");
+            Check(!FIWindowTabStrip(disk) && disk.toolbar==nil && disk.contentView==imageContent,
+                @"Finderium modified native installer chrome/content");
+            Check(NSEqualRects(disk.frame,imageFrame),@"Disk image was stretched when changing single-window preference");
+            Check(disk.isOpaque && [disk.backgroundColor isEqual:NSColor.whiteColor],@"Image inherited Finderium transparency");
+        }
+        Flag(@"singleWindowEnabled",YES);
         [folder orderFront:nil]; FIHandleWindowPresentation(folder);
         Check([host.tabGroup.windows containsObject:folder] && host.tabGroup.selectedWindow==folder,@"External folder was not selected in the existing window");
         Flag(@"singleWindowEnabled",NO);
@@ -53,9 +69,9 @@ static void TestSingleWindow(void) {
         [separate orderFront:nil]; FIHandleWindowPresentation(separate);
         Check(![host.tabGroup.windows containsObject:separate],@"Disabled preference still grouped a folder");
         [separate close];
-        NSLog(@"PASS: single-window folders and toolbar-less images, repeated presentation, existing windows and disabled preference");
+        NSLog(@"PASS: single-window folders, separate untouched disk images with either preference, existing windows and disabled preference");
     } @finally {
-        Flag(@"singleWindowEnabled",NO);
+        Flag(@"singleWindowEnabled",NO); Flag(@"clearGlassEnabled",NO); FISetDiskImageClassifierForTesting(nil);
         for (NSWindow *window in @[folder,disk,old,host]) [window close];
     }
 }

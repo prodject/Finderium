@@ -139,3 +139,6 @@ NSUInteger FICutItemCount(void);
 void FIRefreshCutAppearance(void);
 
 NS_ASSUME_NONNULL_END
+
+// Remove any chrome installed before a mounted image destination resolved.
+void FIRestoreDiskImageChrome(NSWindow *_Nonnull window);

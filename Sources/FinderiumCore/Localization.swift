@@ -26,7 +26,7 @@ public enum Localization {
         "Update progress helper is missing. Reinstall Finderium.": ("Update progress helper is missing. Reinstall Finderium.", "Отсутствует помощник обновления. Переустановите Finderium."),
         "Could not stop Finderium for the update.": ("Could not stop Finderium for the update.", "Не удалось остановить Finderium для обновления. Приложение осталось открытым."),
         "Открывать всё в одном окне": ("Open everything in one window", "Открывать всё в одном окне"),
-        "Новые папки и образы дисков открываются вкладками в существующем окне Finderium.": ("Open new folders and disk images as tabs in an existing Finderium window.", "Новые папки и образы дисков открываются вкладками в существующем окне Finderium."),
+        "Новые папки открываются вкладками в существующем окне Finderium. Образы дисков — в отдельных окнах.": ("Open new folders as tabs in an existing Finderium window. Disk images open in separate windows.", "Новые папки открываются вкладками в существующем окне Finderium. Образы дисков — в отдельных окнах."),
         "Address bar": ("Address bar", "Адресная строка"),
         "Show the folder path with navigation and copying. Each Dual Mode pane has its own address.": ("Show the folder path with navigation and copying. Each Dual Mode pane has its own address.", "Путь к папке с переходом и копированием. В Dual Mode у каждой панели свой адрес."),
         "Would you like to install the update?": ("Would you like to install the update?", "Хотите установить обновление?"),
